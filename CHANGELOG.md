@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.4.0 — 2026-11-30
+
+- Add clickable Privacy Policy and Technical Support links to the standard About panel and Help menu, with `Copyright © 2026 Ruhongyi Liu`.
+- Default Folder Icon mode to show the populated white paper sheet (`hasFiles = true`) out of the box.
+
 ## 1.3.0 — 2026-11-30
 
 - Fetch native macOS multicolored folders (Default + Red, Orange, Yellow, Green, Blue, Purple, Gray) directly from `IconServices` via `QLThumbnailGenerator`, eliminating color shifts against Finder folders, with a calibrated Linear-sRGB `(Diffuse, Specular)` material shader for the custom Color Wheel.

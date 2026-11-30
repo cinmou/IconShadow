@@ -39,6 +39,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
 @main
 struct IconShadowApp: App {
+    private static let privacyPolicyURL = URL(string: "https://quaint-windscreen-5b3.notion.site/Privacy-Policy-for-Icon-Shadow-428474154efe80f7a7b5cac3da7ef3bc")!
+    private static let technicalSupportURL = URL(string: "https://quaint-windscreen-5b3.notion.site/Technical-Support-for-Icon-Shadow-428474154efe80efbc69f846f0c8ce73")!
+
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
     @Environment(\.openWindow) private var openWindow
     @State private var model = EditorModel()
@@ -63,6 +66,11 @@ struct IconShadowApp: App {
         .defaultSize(width: 1020, height: 720)
         .windowToolbarStyle(.unified)
         .commands {
+            CommandGroup(replacing: .appInfo) {
+                Button("About Icon Shadow") {
+                    Self.showAboutPanel()
+                }
+            }
             CommandGroup(replacing: .newItem) {
                 Button("Open…", systemImage: "folder") {
                     if NSApp.keyWindow == nil {
@@ -90,7 +98,40 @@ struct IconShadowApp: App {
                     .keyboardShortcut("e", modifiers: [.command, .shift])
                     .disabled(model.output == nil || model.busy || model.loading)
             }
+            CommandGroup(replacing: .help) {
+                Button("Technical Support") {
+                    NSWorkspace.shared.open(Self.technicalSupportURL)
+                }
+                Button("Privacy Policy") {
+                    NSWorkspace.shared.open(Self.privacyPolicyURL)
+                }
+            }
         }
+    }
+
+    @MainActor
+    private static func showAboutPanel() {
+        let paragraph = NSMutableParagraphStyle()
+        paragraph.alignment = .center
+        let baseAttributes: [NSAttributedString.Key: Any] = [
+            .font: NSFont.systemFont(ofSize: NSFont.smallSystemFontSize),
+            .foregroundColor: NSColor.secondaryLabelColor,
+            .paragraphStyle: paragraph,
+        ]
+        let credits = NSMutableAttributedString()
+        credits.append(NSAttributedString(
+            string: String(localized: "Privacy Policy"),
+            attributes: baseAttributes.merging([.link: privacyPolicyURL]) { _, new in new }
+        ))
+        credits.append(NSAttributedString(string: "  ·  ", attributes: baseAttributes))
+        credits.append(NSAttributedString(
+            string: String(localized: "Technical Support"),
+            attributes: baseAttributes.merging([.link: technicalSupportURL]) { _, new in new }
+        ))
+
+        NSApp.orderFrontStandardAboutPanel(options: [
+            .credits: credits,
+        ])
     }
 }
 
