@@ -60,7 +60,7 @@ spctl --assess --type execute --verbose=2 "$APP_PATH"
 mkdir "$WORK_DIR/dmg-stage"
 /usr/bin/ditto "$APP_PATH" "$WORK_DIR/dmg-stage/$APP_NAME"
 swift scripts/make-dmg-background.swift "$WORK_DIR/background.png" "$VERSION"
-# As in MicaGo, Finder coordinates are points, not Retina pixels.
+# Finder coordinates are points, not Retina pixels.
 DMG_BACKGROUND_PATH="$WORK_DIR/background.png"
 DMG_WINDOW_WIDTH=$(sips -g pixelWidth -g dpiWidth "$DMG_BACKGROUND_PATH" | awk '/pixelWidth/ {pixels=$2} /dpiWidth/ {dpi=$2} END {printf "%.0f", pixels * 72 / dpi}')
 DMG_WINDOW_HEIGHT=$(sips -g pixelHeight -g dpiHeight "$DMG_BACKGROUND_PATH" | awk '/pixelHeight/ {pixels=$2} /dpiHeight/ {dpi=$2} END {printf "%.0f", pixels * 72 / dpi}')

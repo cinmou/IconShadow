@@ -49,7 +49,7 @@ Protected system applications may reject custom icons. Icon Shadow exports icon 
 
 ## Presets and existing shadows
 
-The macOS 26 and 27 presets currently share the same exterior-shadow settings, calibrated against exported system icons: 824 px artwork on a 1024 px canvas, black at 25% opacity, a 15 px Gaussian blur and an 8 px downward offset. These settings reproduce a static silhouette and shadow; glass materials and internal lighting remain part of your source artwork. See [rendering research](docs/RenderingResearch.md) for measurements and sources.
+The macOS 26 and 27 presets currently share the same exterior-shadow settings, calibrated against exported system icons: 824 px artwork on a 1024 px canvas, black at 25% opacity, a 15 px Gaussian blur and an 8 px downward offset. These settings reproduce a static silhouette and shadow; glass materials and internal lighting remain part of your source artwork.
 
 If your source already has a shadow, set **Shadow Opacity** to zero to avoid adding another one. To preserve an already finished icon's canvas, also disable **Trim Transparent Edges** and **Fit to Mask**, set scale to 100%, and keep both positions at zero. An existing shadow cannot be separated reliably from flattened artwork. Enlarging a low-resolution source does not recover missing detail.
 
