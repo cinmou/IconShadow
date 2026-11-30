@@ -329,9 +329,8 @@ final class IconPipelineTests: XCTestCase {
         var emptySample: CGImage?
         var fullSample: CGImage?
         for (idx, item) in presets.enumerated() {
-            var s = FolderSettings()
+            var s = FolderSettings.defaults(for: item.2)
             s.colorPreset = item.0
-            s.style = item.2
             s.hasFiles = item.3
             let img = try FolderIconRenderer.render(source: item.1, base: base, settings: s, size: 1024)
             XCTAssertEqual(img.width, 1024)
@@ -354,11 +353,94 @@ final class IconPipelineTests: XCTestCase {
         XCTAssertGreaterThan(fullBytes[offset + 1], 235)
         XCTAssertGreaterThan(fullBytes[offset + 2], 235)
 
-        // Verify opaque .app emboss cleanly strips exterior shadow & rounded plate border, leaving only inner glyph.
-        let calcMask = try FolderIconRenderer.embossSilhouette(from: calcApp, threshold: 0.40)
-        let calcMaskBounds = try IconRenderer.alphaBounds(calcMask, threshold: 48)
-        XCTAssertLessThan(calcMaskBounds.width, calcApp.artworkBounds.width * 0.78)
-        XCTAssertGreaterThan(calcMaskBounds.width, calcApp.artworkBounds.width * 0.30)
+        // Verify opacity profile distinguishes transparent symbols from opaque .app plates and shadowed exports.
+        XCTAssertFalse(hammer.isOpaqueTile)
+        XCTAssertFalse(hammer.hasExteriorShadow)
+        XCTAssertTrue(calcApp.isOpaqueTile)
+        XCTAssertTrue(calcApp.hasRoundedPlateCorners)
+        XCTAssertTrue(calcApp.hasExteriorShadow)
+        XCTAssertEqual(FolderSettings.defaults(for: .appLogo).scale, 47)
+        XCTAssertEqual(FolderSettings.defaults(for: .embossed).scale, 38)
+
+        // Verify an icon produced by Icon Shadow's own default App Icon settings is detected as shadowed
+        // and adapts cleanly onto a folder at Apple's native ~480 px (47%) scale & ~561.5 optical center.
+        let flatTileCtx = try IconRenderer.context(1024)
+        flatTileCtx.setFillColor(CGColor(red: 0.96, green: 0.96, blue: 0.97, alpha: 1))
+        flatTileCtx.fill(CGRect(x: 0, y: 0, width: 1024, height: 1024))
+        let flatTileSource = try IconSource(image: XCTUnwrap(flatTileCtx.makeImage()))
+        XCTAssertFalse(flatTileSource.hasExteriorShadow)
+        let appIconRendered = try IconRenderer.render(flatTileSource, settings: IconSettings())
+        let appIconSource = try IconSource(image: appIconRendered)
+        XCTAssertTrue(appIconSource.hasExteriorShadow)
+        var appFolderSettings = FolderSettings.defaults(for: .appLogo)
+        appFolderSettings.hasFiles = true
+        let appFolderOut = try FolderIconRenderer.render(source: appIconSource, base: base, settings: appFolderSettings, size: 1024)
+        let appFolderBytes = try XCTUnwrap(appFolderOut.dataProvider?.data) as Data
+        // Measure bright white tile placed onto the blue folder pocket.
+        var tileMinX = 1024, tileMaxX = 0, tileMinY = 1024, tileMaxY = 0
+        for y in 280..<860 {
+            for x in 160..<864 {
+                let off = (y * 1024 + x) * 4
+                if appFolderBytes[off] > 235 && appFolderBytes[off + 1] > 235 && appFolderBytes[off + 2] > 235 {
+                    tileMinX = min(tileMinX, x); tileMaxX = max(tileMaxX, x)
+                    tileMinY = min(tileMinY, y); tileMaxY = max(tileMaxY, y)
+                }
+            }
+        }
+        let placedW = tileMaxX - tileMinX + 1
+        let placedH = tileMaxY - tileMinY + 1
+        let placedCY = Double(tileMinY + tileMaxY) / 2.0
+        XCTAssertEqual(Double(placedW), 481, accuracy: 4)
+        XCTAssertEqual(Double(placedH), 481, accuracy: 4)
+        XCTAssertEqual(placedCY, base.appLogoCenterY, accuracy: 3)
+
+        // Verify opaque .app emboss cleanly strips exterior shadow & rounded plate border, leaving only inner glyph,
+        // and behaves smoothly/monotonically across cutout strength without abrupt jump at 0%.
+        let calcMaskLow = try FolderIconRenderer.embossSilhouette(from: calcApp, threshold: 0.0)
+        let calcMaskMid = try FolderIconRenderer.embossSilhouette(from: calcApp, threshold: 0.50)
+        let calcMaskHigh = try FolderIconRenderer.embossSilhouette(from: calcApp, threshold: 0.90)
+        let calcMaskBounds = try IconRenderer.alphaBounds(calcMaskMid, threshold: 48)
+        XCTAssertLessThan(calcMaskBounds.width, calcApp.artworkBounds.width * 0.85)
+        XCTAssertGreaterThan(calcMaskBounds.width, calcApp.artworkBounds.width * 0.25)
+
+        func opaquePixels(_ img: CGImage) throws -> Int {
+            let data = try XCTUnwrap(img.dataProvider?.data) as Data
+            var count = 0
+            for i in stride(from: 3, to: data.count, by: 4) where data[i] > 128 { count += 1 }
+            return count
+        }
+        let lowCount = try opaquePixels(calcMaskLow)
+        let midCount = try opaquePixels(calcMaskMid)
+        let highCount = try opaquePixels(calcMaskHigh)
+        XCTAssertGreaterThanOrEqual(lowCount, midCount)
+        XCTAssertGreaterThanOrEqual(midCount, highCount)
+        XCTAssertGreaterThan(midCount, 0)
+
+        // Verify native Finder tag colors render with genuine high-chroma macOS hues (e.g., emerald Green has near-zero red).
+        if ProcessInfo.processInfo.operatingSystemVersion.majorVersion >= 26 {
+            var greenSettings = FolderSettings.defaults(for: .appLogo)
+            greenSettings.colorPreset = .green
+            let greenImg = try FolderIconRenderer.folderBaseImage(metrics: base, settings: greenSettings)
+            let greenBytes = try XCTUnwrap(greenImg.dataProvider?.data) as Data
+            let midOff = (580 * 1024 + 512) * 4
+            XCTAssertLessThan(greenBytes[midOff], 16)
+            XCTAssertGreaterThan(greenBytes[midOff + 1], 200)
+        }
+
+        // Verify Codable persistence round-trip for IconSettings and FolderSettings.
+        var customAppSettings = IconSettings()
+        customAppSettings.scale = 74
+        customAppSettings.shadowOpacity = 0.42
+        let decodedAppSettings = try JSONDecoder().decode(IconSettings.self, from: JSONEncoder().encode(customAppSettings))
+        XCTAssertEqual(decodedAppSettings, customAppSettings)
+
+        var customFolderSettings = FolderSettings()
+        customFolderSettings.style = .embossed
+        customFolderSettings.colorPreset = .purple
+        customFolderSettings.hasFiles = true
+        customFolderSettings.embossThreshold = 0.65
+        let decodedFolderSettings = try JSONDecoder().decode(FolderSettings.self, from: JSONEncoder().encode(customFolderSettings))
+        XCTAssertEqual(decodedFolderSettings, customFolderSettings)
 
         let root = URL(fileURLWithPath: FileManager.default.currentDirectoryPath).appendingPathComponent("build/validation")
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)

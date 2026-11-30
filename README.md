@@ -14,8 +14,8 @@ Drop in an image or a macOS application, adjust the icon’s size and shadow, an
 ## Features
 
 - **App Icon mode:** Add calibrated macOS drop shadows, continuous-corner masking, and automatic transparent-edge trimming to images or `.app` icons.
-- **Folder Icon mode:** Create custom macOS folder icons with full-color **App Logo** badges or native 3-layer **Embossed** glyphs from any image, `.app`, or built-in SF Symbol.
-- **Folder colors & paper sheet:** System Default, 9 macOS presets, custom Color Picker, and an optional white paper sheet matching non-empty macOS folders.
+- **Folder Icon mode:** Create custom macOS folder icons with full-color **App Logo** badges (calibrated to Apple's `480 px` / `47%` ratio) or native 3-layer **Embossed** glyphs with macOS Vision smart subject cutouts from any image, `.app`, or built-in SF Symbol.
+- **Native folder colors & paper sheet:** Pixel-exact Finder colors (Default, Red, Orange, Yellow, Green, Blue, Purple, Gray) rendered directly via `QLThumbnailGenerator`, a custom Color Wheel, and an optional white paper sheet matching non-empty macOS folders.
 - **Apply to Folder… (`⇧⌘A`):** Apply generated multi-resolution icons directly to any folder via the native folder picker, or export 1024 × 1024 PNG and multi-resolution ICNS.
 - Native image decoding: PNG, ICNS, JPEG, TIFF, HEIC, GIF, BMP, ICO, WebP and other Image I/O formats supported by your macOS version, plus native SVG/PDF rasterization.
 - Original/processed comparison, with Auto / Light / Dark preview backgrounds.

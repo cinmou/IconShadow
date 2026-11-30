@@ -3,13 +3,17 @@ import AppKit
 import CoreGraphics
 import CoreImage
 import UniformTypeIdentifiers
+import QuickLookThumbnailing
+import Vision
+import Darwin
+import os
 
-public enum FolderStyle: String, CaseIterable, Sendable {
+public enum FolderStyle: String, CaseIterable, Codable, Sendable {
     case appLogo
     case embossed
 }
 
-public struct FolderRGB: Equatable, Hashable, Sendable {
+public struct FolderRGB: Equatable, Hashable, Codable, Sendable {
     public var red: Double
     public var green: Double
     public var blue: Double
@@ -21,7 +25,7 @@ public struct FolderRGB: Equatable, Hashable, Sendable {
     }
 }
 
-public enum FolderColorPreset: String, CaseIterable, Identifiable, Sendable {
+public enum FolderColorPreset: String, CaseIterable, Identifiable, Codable, Sendable {
     case systemDefault
     case skyBlue
     case blue
@@ -36,46 +40,96 @@ public enum FolderColorPreset: String, CaseIterable, Identifiable, Sendable {
 
     public var id: String { rawValue }
 
-    /// Calibrated sRGB front-pocket midtone aligned with macOS Appearance folder palette.
+    /// Native Finder `_kMDItemUserTags` tag specification (`"<Name>\n<Index>"`) rendered directly by `IconServices`
+    /// via `QLThumbnailGenerator` on macOS 26+.
+    public var finderTagSpec: String? {
+        switch self {
+        case .graphite: "Gray\n1"
+        case .green: "Green\n2"
+        case .purple: "Purple\n3"
+        case .blue: "Blue\n4"
+        case .yellow: "Yellow\n5"
+        case .red: "Red\n6"
+        case .orange: "Orange\n7"
+        case .systemDefault, .skyBlue, .pink, .custom: nil
+        }
+    }
+
+    /// Measured sRGB front-pocket midtones (`512, 580`) directly sampled from macOS `IconServices` native folders.
     public var targetRGB: FolderRGB? {
         switch self {
         case .systemDefault, .custom: nil
-        case .skyBlue: FolderRGB(red: 0.37, green: 0.76, blue: 0.95)   // Classic Sky Blue (#5EC2F2)
-        case .blue: FolderRGB(red: 0.22, green: 0.56, blue: 0.96)      // System Blue (#388FF5)
-        case .purple: FolderRGB(red: 0.72, green: 0.45, blue: 0.90)    // System Purple (#B873E6)
-        case .pink: FolderRGB(red: 0.96, green: 0.42, blue: 0.62)      // System Pink (#F56B9E)
-        case .red: FolderRGB(red: 0.95, green: 0.39, blue: 0.36)       // System Red (#F2635C)
-        case .orange: FolderRGB(red: 0.97, green: 0.64, blue: 0.27)    // System Orange (#F7A345)
-        case .yellow: FolderRGB(red: 0.97, green: 0.82, blue: 0.27)    // System Yellow (#F7D145)
-        case .green: FolderRGB(red: 0.36, green: 0.80, blue: 0.45)     // System Green (#5CCC73)
-        case .graphite: FolderRGB(red: 0.64, green: 0.65, blue: 0.67)  // System Graphite (#A3A6AB)
+        case .skyBlue: FolderRGB(red: 0.370, green: 0.760, blue: 0.950)  // Legacy Sky Blue (#5EC2F2)
+        case .red: FolderRGB(red: 0.957, green: 0.278, blue: 0.271)      // Native Finder Red (#F44745)
+        case .orange: FolderRGB(red: 0.961, green: 0.557, blue: 0.235)   // Native Finder Orange (#F58E3C)
+        case .yellow: FolderRGB(red: 0.961, green: 0.784, blue: 0.227)   // Native Finder Yellow (#F5C83A)
+        case .green: FolderRGB(red: 0.008, green: 0.847, blue: 0.329)    // Native Finder Green (#02D854)
+        case .blue: FolderRGB(red: 0.200, green: 0.561, blue: 0.957)     // Native Finder Blue (#338FF4)
+        case .purple: FolderRGB(red: 0.867, green: 0.184, blue: 0.961)   // Native Finder Purple (#DD2FF5)
+        case .pink: FolderRGB(red: 0.961, green: 0.290, blue: 0.608)     // System Pink (#F54A9B)
+        case .graphite: FolderRGB(red: 0.475, green: 0.475, blue: 0.498) // Native Finder Gray (#79797F)
         }
     }
 }
 
-public struct FolderSettings: Equatable, Sendable {
+public struct FolderSettings: Equatable, Codable, Sendable {
+    /// Measured native Apple folder defaults on a 1024 px canvas:
+    /// - App Logo (iCloud Drive app folders, e.g. Shortcuts / Pass2U): 480 px (46.88% -> 47%)
+    /// - Embossed symbol (Applications / Desktop / Documents / Library): 360–416 px (38%)
+    public static func defaultScale(for style: FolderStyle) -> Double {
+        switch style {
+        case .appLogo: 47
+        case .embossed: 38
+        }
+    }
+
+    public static func defaults(for style: FolderStyle) -> FolderSettings {
+        var s = FolderSettings()
+        s.style = style
+        s.scale = defaultScale(for: style)
+        return s
+    }
+
     public var style: FolderStyle = .appLogo
     public var colorPreset: FolderColorPreset = .systemDefault
     public var customColor = FolderRGB(red: 0.16, green: 0.75, blue: 0.72)
     /// Show the white paper sheet peeking out from behind the front pocket (macOS non-empty folder style).
     public var hasFiles: Bool = false
     /// Percentage of the 1024 canvas occupied by the artwork's longest edge.
-    public var scale: Double = 38
+    /// Defaults to 47% (480 px) for App Logo, matching Apple's native iCloud app folder badge ratio.
+    public var scale: Double = 47
     public var horizontal: Double = 0
-    /// Positive values move artwork down in screen coordinates relative to the folder's front-pocket optical center.
+    /// Positive values move artwork down in screen coordinates relative to the style's optical center.
     public var vertical: Double = 0
     /// Embossed cavity & bevel intensity (0...1.5, 1.0 matches native macOS folders).
     public var embossDepth: Double = 1.0
-    /// Embossed silhouette extraction / shadow-trim threshold (0...1, default 0.40).
-    /// Higher values cut away more background gradient, texture, or exterior drop shadows.
-    public var embossThreshold: Double = 0.40
-    /// Contact shadow opacity for App Logo mode (0...0.6).
-    public var badgeShadowOpacity: Double = 0.20
+    /// Smart cutout strength for opaque images and `.app` icons in Embossed mode (0...1, default 0.50).
+    /// Controls how tightly the extracted Vision/background-removed subject mask is trimmed.
+    public var embossThreshold: Double = 0.50
+    /// Contact shadow opacity for unshadowed artwork in App Logo mode (0...0.6, default 0.22).
+    public var badgeShadowOpacity: Double = 0.22
     /// Clip full-bleed square artwork to macOS continuous corners in App Logo mode.
     public var roundLogoCorners: Bool = false
     public var trimTransparentEdges: Bool = true
 
     public init() {}
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let d = FolderSettings()
+        style = try c.decodeIfPresent(FolderStyle.self, forKey: .style) ?? d.style
+        colorPreset = try c.decodeIfPresent(FolderColorPreset.self, forKey: .colorPreset) ?? d.colorPreset
+        customColor = try c.decodeIfPresent(FolderRGB.self, forKey: .customColor) ?? d.customColor
+        hasFiles = try c.decodeIfPresent(Bool.self, forKey: .hasFiles) ?? d.hasFiles
+        scale = try c.decodeIfPresent(Double.self, forKey: .scale) ?? d.scale
+        horizontal = try c.decodeIfPresent(Double.self, forKey: .horizontal) ?? d.horizontal
+        vertical = try c.decodeIfPresent(Double.self, forKey: .vertical) ?? d.vertical
+        embossDepth = try c.decodeIfPresent(Double.self, forKey: .embossDepth) ?? d.embossDepth
+        embossThreshold = try c.decodeIfPresent(Double.self, forKey: .embossThreshold) ?? d.embossThreshold
+        badgeShadowOpacity = try c.decodeIfPresent(Double.self, forKey: .badgeShadowOpacity) ?? d.badgeShadowOpacity
+        roundLogoCorners = try c.decodeIfPresent(Bool.self, forKey: .roundLogoCorners) ?? d.roundLogoCorners
+        trimTransparentEdges = try c.decodeIfPresent(Bool.self, forKey: .trimTransparentEdges) ?? d.trimTransparentEdges
+    }
 
     public func resolvedTargetRGB() -> FolderRGB? {
         switch colorPreset {
@@ -112,8 +166,10 @@ public struct FolderBaseMetrics: Sendable {
     public let pocketTopY: Double
     /// Bottom edge Y of the front pocket in top-left 1024 coordinates (e.g. ~888 on macOS 26/27, ~882 on macOS 14/15).
     public let pocketBottomY: Double
-    /// Optical vertical center for folder emblems in top-left 1024 coordinates (~580 on macOS 26/27, ~551 on macOS 14/15).
+    /// Optical vertical center for embossed folder symbols in top-left 1024 coordinates (~580 on macOS 26/27, ~551 on macOS 14/15).
     public let opticalCenterY: Double
+    /// Optical vertical center for App Logo folder badges in top-left 1024 coordinates (~561.5 on macOS 26/27, matching Apple's iCloud app folders).
+    public let appLogoCenterY: Double
     /// Reference front-pocket perceived luminance used for luminance-preserving recoloring.
     let referenceLuminance: Double
 }
@@ -167,8 +223,34 @@ public enum FolderIconRenderer {
         FolderSymbolPreset("creditcard.fill", "finance bills money 财务 账单"),
     ]
 
+    private struct IntrinsicFolderMaterial: Sendable {
+        let shadowSourcePixels: [UInt8]
+        let diffuse: [Float]
+        let specular: [Float]
+        let bodyWeight: [Float]
+    }
+
+    private static let srgbToLinearLUT: [Float] = (0..<256).map { i in
+        let c = Double(i) / 255.0
+        let lin = c <= 0.04045 ? (c / 12.92) : pow((c + 0.055) / 1.055, 2.4)
+        return Float(lin)
+    }
+
+    private static func srgbScalarToLinear(_ c: Double) -> Float {
+        let clamped = min(1.0, max(0.0, c))
+        let lin = clamped <= 0.04045 ? (clamped / 12.92) : pow((clamped + 0.055) / 1.055, 2.4)
+        return Float(lin)
+    }
+
+    private static func linearToSRGBScalar(_ lin: Float) -> Float {
+        let clamped = min(1.0, max(0.0, lin))
+        return clamped <= 0.0031308 ? (12.92 * clamped) : (1.055 * pow(clamped, 1.0 / 2.4) - 0.055)
+    }
+
     private static let cacheLock = NSLock()
     private nonisolated(unsafe) static var cachedBase: FolderBaseMetrics?
+    private nonisolated(unsafe) static var nativePresetCache: [FolderColorPreset: (image: CGImage, pixels: [UInt8])] = [:]
+    private nonisolated(unsafe) static var cachedMaterial: IntrinsicFolderMaterial?
     private nonisolated(unsafe) static var tintedBaseCache: [FolderRGB: CGImage] = [:]
 
     /// Rasterizes the host system's native folder icon at 1024x1024 in Aqua appearance.
@@ -298,13 +380,16 @@ public enum FolderIconRenderer {
         let pocketBottomY = Double(lastOpaqueY)
 
         // Calibrated optical centers measured against native Apple folders:
-        // macOS 26/27: pocket 270..888 -> optical center 580 (midpoint 579 + 1)
-        // macOS 14/15: pocket 258..882 -> optical center 551 (slightly above geometric midpoint 570)
+        // - Embossed symbols (Applications / Desktop / Documents / Library): macOS 26/27 -> 580.0; macOS 14/15 -> 551.0
+        // - App Logo badges (iCloud Drive app folders, e.g. Shortcuts / Pass2U): macOS 26/27 -> 561.5 (~47.2% down the front pocket)
         let opticalCenterY: Double
+        let appLogoCenterY: Double
         if ProcessInfo.processInfo.operatingSystemVersion.majorVersion >= 26 {
             opticalCenterY = (pocketTopY + pocketBottomY) / 2.0 + 1.0
+            appLogoCenterY = pocketTopY + (pocketBottomY - pocketTopY) * 0.472
         } else {
             opticalCenterY = (pocketTopY + pocketBottomY) / 2.0 - 19.0
+            appLogoCenterY = pocketTopY + (pocketBottomY - pocketTopY) * 0.472
         }
 
         // Sample front-pocket reference luminance across the central interior (safe from rim & shadows).
@@ -404,6 +489,7 @@ public enum FolderIconRenderer {
             pocketTopY: pocketTopY,
             pocketBottomY: pocketBottomY,
             opticalCenterY: opticalCenterY,
+            appLogoCenterY: appLogoCenterY,
             referenceLuminance: refLum
         )
     }
@@ -418,8 +504,198 @@ public enum FolderIconRenderer {
         return 0.2126 * r + 0.7152 * g + 0.0722 * b
     }
 
-    /// Recolors the cached native folder base using its measured luminance & specular structure,
-    /// leaving neutral exterior shadows untouched and preserving glass top-rim highlights.
+    /// Fetches a 100% genuine macOS folder icon rendered directly by Apple's `IconServices` via `QLThumbnailGenerator`
+    /// for `.systemDefault` and the 7 native Finder tag presets (`Red`, `Orange`, `Yellow`, `Green`, `Blue`, `Purple`, `Gray`).
+    private static func nativeQLFolder(for preset: FolderColorPreset) -> (image: CGImage, pixels: [UInt8])? {
+        guard ProcessInfo.processInfo.operatingSystemVersion.majorVersion >= 26 else { return nil }
+        guard preset == .systemDefault || preset.finderTagSpec != nil else { return nil }
+
+        cacheLock.lock()
+        if let cached = nativePresetCache[preset] {
+            cacheLock.unlock()
+            return cached
+        }
+        cacheLock.unlock()
+
+        let fm = FileManager.default
+        let tempDir = fm.temporaryDirectory.appendingPathComponent("IconShadow-QLFolder-\(UUID().uuidString)")
+        do {
+            try fm.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        } catch {
+            return nil
+        }
+        defer { try? fm.removeItem(at: tempDir) }
+
+        if let tagSpec = preset.finderTagSpec,
+           let plist = try? PropertyListSerialization.data(fromPropertyList: [tagSpec], format: .binary, options: 0) {
+            plist.withUnsafeBytes { rawBuf in
+                _ = setxattr(tempDir.path, "com.apple.metadata:_kMDItemUserTags", rawBuf.baseAddress, plist.count, 0, 0)
+            }
+        }
+
+        final class Box: @unchecked Sendable { var cgImage: CGImage? }
+        let box = Box()
+        let sem = DispatchSemaphore(value: 0)
+        let request = QLThumbnailGenerator.Request(
+            fileAt: tempDir,
+            size: CGSize(width: 512, height: 512),
+            scale: 2.0,
+            representationTypes: .icon
+        )
+        QLThumbnailGenerator.shared.generateBestRepresentation(for: request) { rep, _ in
+            box.cgImage = rep?.cgImage
+            sem.signal()
+        }
+        guard sem.wait(timeout: .now() + 2.5) == .success, let rawCG = box.cgImage else {
+            return nil
+        }
+
+        var pixels = [UInt8](repeating: 0, count: 1024 * 1024 * 4)
+        let normalized: CGImage? = pixels.withUnsafeMutableBytes { buffer in
+            guard let ctx = CGContext(
+                data: buffer.baseAddress,
+                width: 1024,
+                height: 1024,
+                bitsPerComponent: 8,
+                bytesPerRow: 1024 * 4,
+                space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue
+            ) else { return nil }
+            ctx.interpolationQuality = .high
+            ctx.draw(rawCG, in: CGRect(x: 0, y: 0, width: 1024, height: 1024))
+            return ctx.makeImage()
+        }
+        guard let finalImage = normalized else { return nil }
+
+        let entry = (image: finalImage, pixels: pixels)
+        cacheLock.lock()
+        nativePresetCache[preset] = entry
+        cacheLock.unlock()
+        return entry
+    }
+
+    /// Resolves the exact base folder image for `settings`:
+    /// - `.systemDefault` & the 7 native Finder tag presets come straight from `QLThumbnailGenerator` (`IconServices`) on macOS 26+.
+    /// - `.custom` (Color Wheel) uses the calibrated Linear-sRGB `(Diffuse, Specular)` material shader.
+    public static func folderBaseImage(metrics: FolderBaseMetrics, settings: FolderSettings) throws -> CGImage {
+        if settings.colorPreset == .systemDefault {
+            return nativeQLFolder(for: .systemDefault)?.image ?? metrics.baseImage
+        }
+        if settings.colorPreset.finderTagSpec != nil,
+           let native = nativeQLFolder(for: settings.colorPreset) {
+            return native.image
+        }
+        return try tintedFolderBase(metrics: metrics, target: settings.resolvedTargetRGB())
+    }
+
+    private static func buildIntrinsicMaterial(metrics: FolderBaseMetrics) -> IntrinsicFolderMaterial {
+        cacheLock.lock()
+        if let existing = cachedMaterial {
+            cacheLock.unlock()
+            return existing
+        }
+        cacheLock.unlock()
+
+        let pixelCount = 1024 * 1024
+        var diffuse = [Float](repeating: 0, count: pixelCount)
+        var specular = [Float](repeating: 0, count: pixelCount)
+        var bodyWeight = [Float](repeating: 0, count: pixelCount)
+
+        // On macOS 26+, solve exact per-pixel (Diffuse, Specular) in Linear sRGB from native Green(2) & Gray(1),
+        // making custom color shading immune to any global Folder Color set in System Settings.
+        if let green = nativeQLFolder(for: .green)?.pixels,
+           let gray = nativeQLFolder(for: .graphite)?.pixels {
+            var grayMidSum: Float = 0
+            var greenRedMidSum: Float = 0
+            var sampleCount: Float = 0
+            for y in stride(from: 548, through: 612, by: 8) {
+                for x in stride(from: 464, through: 560, by: 8) {
+                    let i = (y * 1024 + x) * 4
+                    let ga = Float(gray[i + 3]) / 255.0
+                    let gra = Float(green[i + 3]) / 255.0
+                    if ga > 0.98, gra > 0.98 {
+                        let unpremGrayG = min(255, Int((Float(gray[i + 1]) / ga).rounded()))
+                        let unpremGreenR = min(255, Int((Float(green[i]) / gra).rounded()))
+                        grayMidSum += srgbToLinearLUT[unpremGrayG]
+                        greenRedMidSum += srgbToLinearLUT[unpremGreenR]
+                        sampleCount += 1
+                    }
+                }
+            }
+            let grayBaseLin = max(0.05, sampleCount > 0 ? (grayMidSum / sampleCount) : 0.192)
+            let greenBaseRedLin = sampleCount > 0 ? (greenRedMidSum / sampleCount) : 0.0006
+
+            for p in 0..<pixelCount {
+                let i = p * 4
+                let aByte = gray[i + 3]
+                if aByte == 0 { continue }
+                let a = Float(aByte) / 255.0
+                let grR = min(1.0, Float(gray[i]) / 255.0 / a)
+                let grG = min(1.0, Float(gray[i + 1]) / 255.0 / a)
+                let grB = min(1.0, Float(gray[i + 2]) / 255.0 / a)
+                let maxC = max(grR, max(grG, grB))
+                if maxC <= 0.05 { continue }
+                bodyWeight[p] = min(1.0, (maxC - 0.05) / 0.12)
+
+                let gaGreen = max(a, Float(green[i + 3]) / 255.0)
+                let greenRIdx = min(255, max(0, Int((Float(green[i]) / max(0.001, gaGreen)).rounded())))
+                let grayGIdx = min(255, max(0, Int((grG * 255.0).rounded())))
+
+                let s = max(0, srgbToLinearLUT[greenRIdx] - greenBaseRedLin)
+                let d = max(0, (srgbToLinearLUT[grayGIdx] - s) / grayBaseLin)
+                specular[p] = s
+                diffuse[p] = d
+            }
+
+            let material = IntrinsicFolderMaterial(
+                shadowSourcePixels: gray,
+                diffuse: diffuse,
+                specular: specular,
+                bodyWeight: bodyWeight
+            )
+            cacheLock.lock()
+            cachedMaterial = material
+            cacheLock.unlock()
+            return material
+        }
+
+        // Fallback for macOS 14/15: derive linear-light (Diffuse, Specular) from metrics.pixels.
+        let src = metrics.pixels
+        let refLin = max(0.08, srgbScalarToLinear(metrics.referenceLuminance))
+        for p in 0..<pixelCount {
+            let i = p * 4
+            let aByte = src[i + 3]
+            if aByte == 0 { continue }
+            let a = Float(aByte) / 255.0
+            let r = min(1.0, Float(src[i]) / 255.0 / a)
+            let g = min(1.0, Float(src[i + 1]) / 255.0 / a)
+            let b = min(1.0, Float(src[i + 2]) / 255.0 / a)
+            let maxC = max(r, max(g, b))
+            if maxC <= 0.05 { continue }
+            bodyWeight[p] = min(1.0, (maxC - 0.05) / 0.12)
+            let lum = 0.2126 * r + 0.7152 * g + 0.0722 * b
+            let lumLin = srgbScalarToLinear(Double(lum))
+            if lumLin <= refLin {
+                diffuse[p] = lumLin / refLin
+                specular[p] = 0
+            } else {
+                diffuse[p] = 1.0
+                specular[p] = min(0.65, (lumLin - refLin) * 0.75)
+            }
+        }
+        let material = IntrinsicFolderMaterial(
+            shadowSourcePixels: src,
+            diffuse: diffuse,
+            specular: specular,
+            bodyWeight: bodyWeight
+        )
+        cacheLock.lock()
+        cachedMaterial = material
+        cacheLock.unlock()
+        return material
+    }
+
+    /// Recolors the folder into an arbitrary custom `FolderRGB` using Apple's Linear-sRGB `(Diffuse, Specular)` shading model.
     public static func tintedFolderBase(metrics: FolderBaseMetrics, target: FolderRGB?) throws -> CGImage {
         guard let target else { return metrics.baseImage }
 
@@ -430,80 +706,51 @@ public enum FolderIconRenderer {
         }
         cacheLock.unlock()
 
-        let src = metrics.pixels
+        let mat = buildIntrinsicMaterial(metrics: metrics)
+        let shadowSrc = mat.shadowSourcePixels
         var dst = [UInt8](repeating: 0, count: 1024 * 1024 * 4)
-        let refLum = max(metrics.referenceLuminance, 0.25)
-        let tr = target.red
-        let tg = target.green
-        let tb = target.blue
-        let targetMax = max(tr, max(tg, tb))
-        let targetMin = min(tr, min(tg, tb))
-        let targetSat = targetMax > 0 ? (targetMax - targetMin) / targetMax : 0
+        let tLinR = srgbScalarToLinear(target.red)
+        let tLinG = srgbScalarToLinear(target.green)
+        let tLinB = srgbScalarToLinear(target.blue)
 
-        for idx in stride(from: 0, to: src.count, by: 4) {
-            let aByte = src[idx + 3]
+        let pixelCount = 1024 * 1024
+        for p in 0..<pixelCount {
+            let idx = p * 4
+            let aByte = shadowSrc[idx + 3]
             if aByte == 0 { continue }
-            let a = Double(aByte) / 255.0
-            let r = min(1.0, Double(src[idx]) / 255.0 / a)
-            let g = min(1.0, Double(src[idx + 1]) / 255.0 / a)
-            let b = min(1.0, Double(src[idx + 2]) / 255.0 / a)
-
-            // Preserve pure dark exterior drop shadows completely untouched.
-            let maxC = max(r, max(g, b))
-            if maxC < 0.06 {
-                dst[idx] = src[idx]
-                dst[idx + 1] = src[idx + 1]
-                dst[idx + 2] = src[idx + 2]
+            let w = mat.bodyWeight[p]
+            if w <= 0 {
+                dst[idx] = shadowSrc[idx]
+                dst[idx + 1] = shadowSrc[idx + 1]
+                dst[idx + 2] = shadowSrc[idx + 2]
                 dst[idx + 3] = aByte
                 continue
             }
 
-            let lum = 0.2126 * r + 0.7152 * g + 0.0722 * b
-            let relL = lum / refLum
+            let a = Float(aByte) / 255.0
+            let d = mat.diffuse[p]
+            let s = mat.specular[p]
+            let outR = linearToSRGBScalar(min(1.0, tLinR * d + s))
+            let outG = linearToSRGBScalar(min(1.0, tLinG * d + s))
+            let outB = linearToSRGBScalar(min(1.0, tLinB * d + s))
 
-            // Smooth blend so semi-transparent shadow borders transition cleanly into colored folder edges.
-            let bodyWeight = min(1.0, max(0.0, (maxC - 0.06) / 0.14))
-
-            var outR: Double
-            var outG: Double
-            var outB: Double
-
-            if relL <= 1.0 {
-                // Darker regions (back flap interior, bottom depth, pocket lip shadow):
-                // Deepen smoothly while slightly enriching saturation for colored glass realism.
-                let shade = pow(max(0.0, relL), 1.32)
-                if targetSat > 0.08 && relL < 0.96 {
-                    let depth = min(1.0, (0.96 - relL) * 2.0)
-                    let mean = (tr + tg + tb) / 3.0
-                    let boost = 1.0 + 0.22 * depth
-                    let sr = min(1.0, max(0.0, mean + (tr - mean) * boost))
-                    let sg = min(1.0, max(0.0, mean + (tg - mean) * boost))
-                    let sb = min(1.0, max(0.0, mean + (tb - mean) * boost))
-                    outR = sr * shade
-                    outG = sg * shade
-                    outB = sb * shade
-                } else {
-                    outR = tr * shade
-                    outG = tg * shade
-                    outB = tb * shade
-                }
+            if w >= 1.0 {
+                dst[idx] = UInt8(min(255.0, max(0.0, (outR * a * 255.0).rounded())))
+                dst[idx + 1] = UInt8(min(255.0, max(0.0, (outG * a * 255.0).rounded())))
+                dst[idx + 2] = UInt8(min(255.0, max(0.0, (outB * a * 255.0).rounded())))
+                dst[idx + 3] = aByte
             } else {
-                // Brighter regions (glass top rim highlight around y=270, soft upper sheen):
-                // Blend gracefully toward crisp white specular highlight.
-                let spec = min(0.88, (relL - 1.0) * 1.95)
-                outR = tr + (1.0 - tr) * spec
-                outG = tg + (1.0 - tg) * spec
-                outB = tb + (1.0 - tb) * spec
+                let baseR = min(1.0, Float(shadowSrc[idx]) / 255.0 / a)
+                let baseG = min(1.0, Float(shadowSrc[idx + 1]) / 255.0 / a)
+                let baseB = min(1.0, Float(shadowSrc[idx + 2]) / 255.0 / a)
+                let finalR = baseR * (1.0 - w) + outR * w
+                let finalG = baseG * (1.0 - w) + outG * w
+                let finalB = baseB * (1.0 - w) + outB * w
+                dst[idx] = UInt8(min(255.0, max(0.0, (finalR * a * 255.0).rounded())))
+                dst[idx + 1] = UInt8(min(255.0, max(0.0, (finalG * a * 255.0).rounded())))
+                dst[idx + 2] = UInt8(min(255.0, max(0.0, (finalB * a * 255.0).rounded())))
+                dst[idx + 3] = aByte
             }
-
-            let finalR = r * (1.0 - bodyWeight) + outR * bodyWeight
-            let finalG = g * (1.0 - bodyWeight) + outG * bodyWeight
-            let finalB = b * (1.0 - bodyWeight) + outB * bodyWeight
-
-            dst[idx] = UInt8(min(255.0, max(0.0, (finalR * a * 255.0).rounded())))
-            dst[idx + 1] = UInt8(min(255.0, max(0.0, (finalG * a * 255.0).rounded())))
-            dst[idx + 2] = UInt8(min(255.0, max(0.0, (finalB * a * 255.0).rounded())))
-            dst[idx + 3] = aByte
         }
 
         let tinted: CGImage = try dst.withUnsafeMutableBytes { buffer in
@@ -534,7 +781,7 @@ public enum FolderIconRenderer {
         size: Int = 1024
     ) throws -> CGImage {
         guard size > 0, size <= 4096 else { throw IconError.renderingFailed }
-        let folderImage = try tintedFolderBase(metrics: base, target: settings.resolvedTargetRGB())
+        let folderImage = try folderBaseImage(metrics: base, settings: settings)
         let ctx = try IconRenderer.context(size)
         let ratio = Double(size) / 1024.0
         ctx.scaleBy(x: ratio, y: ratio)
@@ -550,9 +797,10 @@ public enum FolderIconRenderer {
             return result
         }
 
-        // Convert optical center Y from top-left screen coordinates to Core Graphics bottom-left coordinates.
+        // Convert style-specific optical center Y from top-left screen coordinates to Core Graphics bottom-left coordinates.
         let centerX = 512.0 + settings.horizontal
-        let centerY = (1024.0 - base.opticalCenterY) - settings.vertical
+        let styleCenterY = settings.style == .appLogo ? base.appLogoCenterY : base.opticalCenterY
+        let centerY = (1024.0 - styleCenterY) - settings.vertical
 
         let bounds = settings.trimTransparentEdges
             ? source.artworkBounds
@@ -730,14 +978,18 @@ public enum FolderIconRenderer {
         layerCtx.draw(source.image, in: artworkRect)
         guard let logoLayer = layerCtx.makeImage() else { throw IconError.renderingFailed }
 
-        if settings.badgeShadowOpacity > 0 {
+        // Skip adding a synthetic contact shadow when the source icon already carries a baked-in exterior
+        // drop shadow (such as native `.app` icons or Icon Shadow's own App Icon exports) and is not clipped
+        // by `roundLogoCorners`, avoiding a heavy double-shadow halo.
+        let needsSyntheticShadow = !source.hasExteriorShadow || settings.roundLogoCorners
+        if needsSyntheticShadow, settings.badgeShadowOpacity > 0 {
             let zero = CIVector(x: 0, y: 0, z: 0, w: 0)
             var shadow = CIImage(cgImage: logoLayer).applyingFilter("CIColorMatrix", parameters: [
                 "inputRVector": zero, "inputGVector": zero, "inputBVector": zero,
                 "inputAVector": CIVector(x: 0, y: 0, z: 0, w: settings.badgeShadowOpacity),
             ])
-            shadow = shadow.applyingFilter("CIGaussianBlur", parameters: [kCIInputRadiusKey: 8.0 * ratio])
-            shadow = shadow.transformed(by: CGAffineTransform(translationX: 0, y: -4.0 * ratio))
+            shadow = shadow.applyingFilter("CIGaussianBlur", parameters: [kCIInputRadiusKey: 9.0 * ratio])
+            shadow = shadow.transformed(by: CGAffineTransform(translationX: 0, y: -5.0 * ratio))
             guard let shadowCG = IconRenderer.ciContext.createCGImage(
                 shadow,
                 from: CGRect(x: 0, y: 0, width: size, height: size)
@@ -869,13 +1121,30 @@ public enum FolderIconRenderer {
         ctx.restoreGState()
     }
 
-    /// Returns a clean alpha silhouette for embossing controlled by `threshold` (0...1).
-    /// - Transparent artwork / SVGs / SF Symbols: strips faint exterior shadows using a smooth alpha threshold.
-    /// - Opaque tiles (such as `.app` icons or solid-background images): insets inside the rounded plate border
-    ///   to physically discard exterior drop shadows and glass rims, then samples each row's side background
-    ///   to neutralize vertical plate gradients before applying the contrast threshold.
-    static func embossSilhouette(from source: IconSource, threshold: Double = 0.40) throws -> CGImage {
-        let clampedThreshold = min(max(threshold, 0.0), 1.0)
+    private struct EmbossScoreMap: Sendable {
+        let width: Int
+        let height: Int
+        /// Continuous foreground confidence per pixel in top-left order (0 = background, 255 = subject).
+        let scores: [UInt8]
+        let usedVision: Bool
+    }
+
+    private struct ScoreCacheKey: Hashable, Sendable {
+        let imageID: ObjectIdentifier
+        let width: Int
+        let height: Int
+        let fingerprint: UInt64
+    }
+
+    private static let scoreCache = OSAllocatedUnfairLock(initialState: [(key: ScoreCacheKey, map: EmbossScoreMap)]())
+
+    /// Returns a clean alpha silhouette for embossing controlled by `threshold` (0...1, default 0.50).
+    /// - Transparent artwork / SVGs / SF Symbols: automatically strips faint exterior drop shadows while keeping crisp edges.
+    /// - Opaque tiles (`.app` icons or solid-background photos): insets inside rounded `.app` borders to remove exterior
+    ///   shadows and rims, runs macOS 14+ Vision foreground subject extraction (cached per source image for instant slider
+    ///   updates), and falls back to per-row edge-background separation for ultra-flat geometric tiles.
+    static func embossSilhouette(from source: IconSource, threshold: Double = 0.50) throws -> CGImage {
+        let clampedStrength = min(max(threshold, 0.0), 1.0)
         let w = source.width
         let h = source.height
         var pixels = [UInt8](repeating: 0, count: w * h * 4)
@@ -894,58 +1163,254 @@ public enum FolderIconRenderer {
         }
         guard drawn else { throw IconError.renderingFailed }
 
-        // Convert bottom-left artworkBounds into top-left bitmap coordinates.
-        let b = source.artworkBounds
-        let minX = max(0, Int(b.minX))
-        let maxX = min(w - 1, Int(b.maxX) - 1)
-        let minY = max(0, h - Int(b.maxY))
-        let maxY = min(h - 1, h - 1 - Int(b.minY))
-        guard maxX >= minX, maxY >= minY else { return source.image }
-
-        // Measure opacity density inside artworkBounds to detect opaque tiles (.app / flat JPGs).
-        var total = 0
-        var opaque = 0
-        let step = max(1, min(maxX - minX, maxY - minY) / 48)
-        for y in stride(from: minY, through: maxY, by: step) {
-            for x in stride(from: minX, through: maxX, by: step) {
-                total += 1
-                if pixels[(y * w + x) * 4 + 3] > 220 { opaque += 1 }
-            }
-        }
-        let opaqueRatio = total > 0 ? Double(opaque) / Double(total) : 0
-
-        // Transparent logos, SVGs, and SF Symbols — OR user set threshold to 0% to keep full silhouette:
-        // strip exterior low-alpha drop shadows while keeping crisp anti-aliased edges.
-        if opaqueRatio < 0.86 || clampedThreshold <= 0.01 {
-            let alphaLow = clampedThreshold <= 0.01 ? 0.35 : (0.12 + clampedThreshold * 0.70)
-            let alphaHigh = min(0.99, alphaLow + 0.16)
+        // Transparent logos, SVGs, and SF Symbols already have a clean silhouette:
+        // automatically strip faint exterior drop shadows without requiring manual tuning.
+        if !source.isOpaqueTile {
+            let alphaLow = 0.14
+            let alphaHigh = 0.28
             var maskOut = [UInt8](repeating: 0, count: w * h * 4)
             for i in stride(from: 0, to: pixels.count, by: 4) {
                 let a = Double(pixels[i + 3]) / 255.0
                 if a <= alphaLow { continue }
-                let s = min(1.0, (a - alphaLow) / max(0.02, alphaHigh - alphaLow))
+                let s = min(1.0, (a - alphaLow) / (alphaHigh - alphaLow))
                 maskOut[i + 3] = UInt8((s * 255.0).rounded())
             }
             return try makeAlphaMask(from: &maskOut, width: w, height: h)
         }
 
-        // Opaque tile (.app / solid-background image):
-        // 1. Define a concentric continuous-squircle inset window (~7.5% inside artworkBounds)
-        //    so exterior shadows, rounded-square rims, and edge bezels are 100% excluded.
+        // Opaque tile (.app / solid-background image): fetch or build cached continuous foreground score map.
+        let key = ScoreCacheKey(
+            imageID: ObjectIdentifier(source.image),
+            width: w,
+            height: h,
+            fingerprint: pixelFingerprint(pixels)
+        )
+        let scoreMap: EmbossScoreMap
+        if let cached = scoreCache.withLock({ entries in entries.first(where: { $0.key == key })?.map }) {
+            scoreMap = cached
+        } else {
+            let computed = computeOpaqueScoreMap(source: source, pixels: pixels)
+            scoreCache.withLock { entries in
+                entries.removeAll(where: { $0.key == key })
+                entries.append((key, computed))
+                if entries.count > 6 { entries.removeFirst(entries.count - 6) }
+            }
+            scoreMap = computed
+        }
+
+        // Map user cutout strength (0...1, default 0.50) smoothly and monotonically with zero sudden jumps.
+        let low = 0.08 + clampedStrength * 0.72
+        let high = min(0.99, low + 0.14)
+        var maskOut = [UInt8](repeating: 0, count: w * h * 4)
+        let count = w * h
+        for idx in 0..<count {
+            let score = Double(scoreMap.scores[idx]) / 255.0
+            if score <= low { continue }
+            let strength = min(1.0, (score - low) / max(0.02, high - low))
+            maskOut[idx * 4 + 3] = UInt8((strength * 255.0).rounded())
+        }
+        return try makeAlphaMask(from: &maskOut, width: w, height: h)
+    }
+
+    private static func pixelFingerprint(_ pixels: [UInt8]) -> UInt64 {
+        var hash: UInt64 = 14695981039346656037
+        let count = pixels.count
+        guard count > 0 else { return hash }
+        let strideStep = max(4, (count / 64) & ~3)
+        for i in stride(from: 0, to: count - 3, by: strideStep) {
+            let word = (UInt64(pixels[i]) << 24)
+                | (UInt64(pixels[i + 1]) << 16)
+                | (UInt64(pixels[i + 2]) << 8)
+                | UInt64(pixels[i + 3])
+            hash ^= word
+            hash &*= 1099511628211
+        }
+        return hash
+    }
+
+    private static func computeOpaqueScoreMap(source: IconSource, pixels: [UInt8]) -> EmbossScoreMap {
+        let w = source.width
+        let h = source.height
+        let b = source.artworkBounds
+        let minX = max(0, Int(b.minX))
+        let maxX = min(w - 1, Int(b.maxX) - 1)
+        let minY = max(0, h - Int(b.maxY))
+        let maxY = min(h - 1, h - 1 - Int(b.minY))
+        guard maxX >= minX, maxY >= minY else {
+            return EmbossScoreMap(width: w, height: h, scores: [UInt8](repeating: 0, count: w * h), usedVision: false)
+        }
+
+        if let visionScores = computeVisionScoreMap(
+            source: source,
+            minX: minX, maxX: maxX, minY: minY, maxY: maxY
+        ) {
+            return EmbossScoreMap(width: w, height: h, scores: visionScores, usedVision: true)
+        }
+
+        let fallbackScores = computeEdgeBackgroundScoreMap(
+            source: source,
+            pixels: pixels,
+            minX: minX, maxX: maxX, minY: minY, maxY: maxY
+        )
+        return EmbossScoreMap(width: w, height: h, scores: fallbackScores, usedVision: false)
+    }
+
+    /// Runs macOS 14+ Vision foreground subject segmentation on the safe interior of an opaque tile.
+    /// For macOS `.app` icons (rounded plate corners), crops inside the squircle rim first so Vision treats
+    /// the plate fill as background and isolates the inner symbol cleanly.
+    private static func computeVisionScoreMap(
+        source: IconSource,
+        minX: Int, maxX: Int, minY: Int, maxY: Int
+    ) -> [UInt8]? {
+        let w = source.width
+        let h = source.height
+        let bw = maxX - minX + 1
+        let bh = maxY - minY + 1
+        guard bw >= 16, bh >= 16 else { return nil }
+
+        let insetFraction = source.hasRoundedPlateCorners ? 0.075 : 0.0
+        let insetX = Int((Double(bw) * insetFraction).rounded())
+        let insetY = Int((Double(bh) * insetFraction).rounded())
+        let cropX = min(maxX, minX + insetX)
+        let cropY = min(maxY, minY + insetY)
+        let cropW = max(1, bw - insetX * 2)
+        let cropH = max(1, bh - insetY * 2)
+        guard cropW >= 12, cropH >= 12 else { return nil }
+
+        // CGImage.cropping(to:) uses top-left pixel coordinates matching minX/minY.
+        let cropRect = CGRect(x: cropX, y: cropY, width: cropW, height: cropH)
+        guard let cropped = source.image.cropping(to: cropRect) else { return nil }
+
+        // Downscale to <= 512 px for fast, accurate Vision inference on an opaque sRGB canvas.
+        let maxEdge = 512.0
+        let scale = min(1.0, maxEdge / Double(max(cropW, cropH)))
+        let vw = max(16, Int((Double(cropW) * scale).rounded()))
+        let vh = max(16, Int((Double(cropH) * scale).rounded()))
+        guard let prepCtx = CGContext(
+            data: nil,
+            width: vw,
+            height: vh,
+            bitsPerComponent: 8,
+            bytesPerRow: vw * 4,
+            space: CGColorSpace(name: CGColorSpace.sRGB)!,
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue
+        ) else { return nil }
+        prepCtx.interpolationQuality = .high
+        prepCtx.draw(cropped, in: CGRect(x: 0, y: 0, width: vw, height: vh))
+        guard let visionInput = prepCtx.makeImage() else { return nil }
+
+        let request = VNGenerateForegroundInstanceMaskRequest()
+        let handler = VNImageRequestHandler(cgImage: visionInput, options: [:])
+        do {
+            try handler.perform([request])
+        } catch {
+            return nil
+        }
+        guard let observation = request.results?.first, !observation.allInstances.isEmpty else {
+            return nil
+        }
+
+        let maskBuffer: CVPixelBuffer
+        do {
+            maskBuffer = try observation.generateScaledMaskForImage(forInstances: observation.allInstances, from: handler)
+        } catch {
+            return nil
+        }
+
+        guard CVPixelBufferGetPixelFormatType(maskBuffer) == kCVPixelFormatType_OneComponent32Float else {
+            return nil
+        }
+
+        CVPixelBufferLockBaseAddress(maskBuffer, .readOnly)
+        defer { CVPixelBufferUnlockBaseAddress(maskBuffer, .readOnly) }
+        guard let baseAddr = CVPixelBufferGetBaseAddress(maskBuffer) else { return nil }
+
+        let mw = CVPixelBufferGetWidth(maskBuffer)
+        let mh = CVPixelBufferGetHeight(maskBuffer)
+        let floatsPerRow = CVPixelBufferGetBytesPerRow(maskBuffer) / MemoryLayout<Float>.stride
+        guard mw > 1, mh > 1, floatsPerRow >= mw else { return nil }
+        let floatPtr = baseAddr.assumingMemoryBound(to: Float.self)
+
+        // Validate that Vision isolated a meaningful subject rather than empty space or the entire plate.
+        var fgCount = 0
+        let sampleTotal = mw * mh
+        for my in 0..<mh {
+            let row = my * floatsPerRow
+            for mx in 0..<mw {
+                if floatPtr[row + mx] > 0.5 { fgCount += 1 }
+            }
+        }
+        let coverage = Double(fgCount) / Double(max(1, sampleTotal))
+        guard coverage >= 0.015, coverage <= 0.88 else { return nil }
+
+        var scores = [UInt8](repeating: 0, count: w * h)
+        let cx = Double(minX) + Double(bw) / 2.0
+        let cy = Double(minY) + Double(bh) / 2.0
+        let halfW = max(1.0, Double(bw) * (0.5 - insetFraction))
+        let halfH = max(1.0, Double(bh) * (0.5 - insetFraction))
+        let uScale = Double(mw - 1) / Double(max(1, cropW - 1))
+        let vScale = Double(mh - 1) / Double(max(1, cropH - 1))
+
+        for y in cropY..<(cropY + cropH) {
+            let ny = abs(Double(y) - cy) / halfH
+            let nyPow = source.hasRoundedPlateCorners ? pow(ny, 4.6) : 0.0
+            if source.hasRoundedPlateCorners && nyPow > 1.06 { continue }
+            let fv = Double(y - cropY) * vScale
+            let y0 = min(mh - 1, max(0, Int(fv)))
+            let y1 = min(mh - 1, y0 + 1)
+            let wy = fv - Double(y0)
+            let row0 = y0 * floatsPerRow
+            let row1 = y1 * floatsPerRow
+
+            for x in cropX..<(cropX + cropW) {
+                var edgeFade = 1.0
+                if source.hasRoundedPlateCorners {
+                    let nx = abs(Double(x) - cx) / halfW
+                    let superellipse = pow(nx, 4.6) + nyPow
+                    if superellipse >= 1.02 { continue }
+                    if superellipse > 0.94 {
+                        edgeFade = max(0.0, (1.02 - superellipse) / 0.08)
+                    }
+                }
+                let fu = Double(x - cropX) * uScale
+                let x0 = min(mw - 1, max(0, Int(fu)))
+                let x1 = min(mw - 1, x0 + 1)
+                let wx = fu - Double(x0)
+
+                let v00 = Double(floatPtr[row0 + x0])
+                let v10 = Double(floatPtr[row0 + x1])
+                let v01 = Double(floatPtr[row1 + x0])
+                let v11 = Double(floatPtr[row1 + x1])
+                let top = v00 + (v10 - v00) * wx
+                let bot = v01 + (v11 - v01) * wx
+                let prob = min(1.0, max(0.0, top + (bot - top) * wy))
+                scores[y * w + x] = UInt8((prob * edgeFade * 255.0).rounded())
+            }
+        }
+        return scores
+    }
+
+    /// Fallback score map when Vision finds no distinct subject (e.g., flat 2-color geometric tiles):
+    /// samples each row's side background to neutralize vertical plate gradients and normalizes color contrast.
+    private static func computeEdgeBackgroundScoreMap(
+        source: IconSource,
+        pixels: [UInt8],
+        minX: Int, maxX: Int, minY: Int, maxY: Int
+    ) -> [UInt8] {
+        let w = source.width
+        let h = source.height
         let bw = Double(maxX - minX + 1)
         let bh = Double(maxY - minY + 1)
         let cx = Double(minX) + bw / 2.0
         let cy = Double(minY) + bh / 2.0
-        let insetFraction = 0.075
+        let insetFraction = source.hasRoundedPlateCorners ? 0.075 : 0.0
         let halfW = max(1.0, bw * (0.5 - insetFraction))
         let halfH = max(1.0, bh * (0.5 - insetFraction))
 
-        // 2. Sample per-row background color from the left and right inner edges of the inset plate.
-        //    This cancels vertical linear gradients cleanly across the entire tile.
-        let sampleInsetX = max(2, Int(bw * 0.12))
+        let sampleInsetX = max(2, Int(bw * (source.hasRoundedPlateCorners ? 0.12 : 0.02)))
         let sampleBand = max(2, Int(bw * 0.04))
-        let sampleMinY = min(maxY, minY + max(2, Int(bh * 0.12)))
-        let sampleMaxY = max(minY, maxY - max(2, Int(bh * 0.12)))
+        let sampleMinY = min(maxY, minY + max(2, Int(bh * (source.hasRoundedPlateCorners ? 0.12 : 0.02))))
+        let sampleMaxY = max(minY, maxY - max(2, Int(bh * (source.hasRoundedPlateCorners ? 0.12 : 0.02))))
 
         var rowBG = [(r: Double, g: Double, b: Double, valid: Bool)](repeating: (0, 0, 0, false), count: h)
         var fallbackR = 0.0, fallbackG = 0.0, fallbackB = 0.0
@@ -985,12 +1450,13 @@ public enum FolderIconRenderer {
             }
         }
 
-        guard fallbackCount > 0 else { return source.image }
+        guard fallbackCount > 0 else {
+            return [UInt8](repeating: 0, count: w * h)
+        }
         fallbackR /= Double(fallbackCount)
         fallbackG /= Double(fallbackCount)
         fallbackB /= Double(fallbackCount)
 
-        // Fill top/bottom cap rows from the nearest valid sampled row.
         var firstValidY = sampleMinY
         while firstValidY <= sampleMaxY && !rowBG[firstValidY].valid { firstValidY += 1 }
         var lastValidY = sampleMaxY
@@ -1001,14 +1467,16 @@ public enum FolderIconRenderer {
             rowBG[y] = y < firstValidY ? topBG : (y > lastValidY ? botBG : (fallbackR, fallbackG, fallbackB, true))
         }
 
-        // Check whether the interior actually has meaningful contrast against the plate background.
+        let step = max(1, min(maxX - minX + 1, maxY - minY + 1) / 48)
         var maxDist = 0.0
         for y in stride(from: minY, through: maxY, by: step) {
             let bg = rowBG[y]
             for x in stride(from: minX, through: maxX, by: step) {
-                let nx = abs(Double(x) - cx) / halfW
-                let ny = abs(Double(y) - cy) / halfH
-                if pow(nx, 4.6) + pow(ny, 4.6) > 1.0 { continue }
+                if source.hasRoundedPlateCorners {
+                    let nx = abs(Double(x) - cx) / halfW
+                    let ny = abs(Double(y) - cy) / halfH
+                    if pow(nx, 4.6) + pow(ny, 4.6) > 1.0 { continue }
+                }
                 let i = (y * w + x) * 4
                 let a = Double(pixels[i + 3]) / 255.0
                 if a < 0.85 { continue }
@@ -1018,47 +1486,47 @@ public enum FolderIconRenderer {
                 maxDist = max(maxDist, sqrt(dr * dr + dg * dg + db * db))
             }
         }
-        guard maxDist > 0.16 else {
-            // Pure flat-color tile with no inner emblem: return clean shadow-free plate silhouette.
-            var maskOut = [UInt8](repeating: 0, count: w * h * 4)
-            for i in stride(from: 0, to: pixels.count, by: 4) {
-                let a = Double(pixels[i + 3]) / 255.0
-                if a > 0.55 { maskOut[i + 3] = UInt8((min(1.0, (a - 0.55) / 0.25) * 255.0).rounded()) }
+
+        var scores = [UInt8](repeating: 0, count: w * h)
+        guard maxDist > 0.14 else {
+            // Pure flat-color tile with no inner emblem: keep clean shadow-free plate silhouette.
+            for idx in 0..<(w * h) {
+                let a = Double(pixels[idx * 4 + 3]) / 255.0
+                if a > 0.55 {
+                    scores[idx] = UInt8((min(1.0, (a - 0.55) / 0.25) * 255.0).rounded())
+                }
             }
-            return try makeAlphaMask(from: &maskOut, width: w, height: h)
+            return scores
         }
 
-        // Map user threshold (0...1) cleanly into color distance space.
-        let low = 0.05 + clampedThreshold * 0.45
-        let high = min(1.4, low + 0.14)
-        var maskOut = [UInt8](repeating: 0, count: w * h * 4)
-
+        let normDenom = max(0.35, min(1.15, maxDist * 0.85))
         for y in minY...maxY {
             let bg = rowBG[y]
             let ny = abs(Double(y) - cy) / halfH
-            let nyPow = pow(ny, 4.6)
-            if nyPow > 1.08 { continue }
+            let nyPow = source.hasRoundedPlateCorners ? pow(ny, 4.6) : 0.0
+            if source.hasRoundedPlateCorners && nyPow > 1.08 { continue }
             for x in minX...maxX {
-                let nx = abs(Double(x) - cx) / halfW
-                let superellipse = pow(nx, 4.6) + nyPow
-                if superellipse >= 1.02 { continue }
-                let edgeFade = superellipse <= 0.94 ? 1.0 : max(0.0, (1.02 - superellipse) / 0.08)
-
+                var edgeFade = 1.0
+                if source.hasRoundedPlateCorners {
+                    let nx = abs(Double(x) - cx) / halfW
+                    let superellipse = pow(nx, 4.6) + nyPow
+                    if superellipse >= 1.02 { continue }
+                    if superellipse > 0.94 {
+                        edgeFade = max(0.0, (1.02 - superellipse) / 0.08)
+                    }
+                }
                 let i = (y * w + x) * 4
                 let a = Double(pixels[i + 3]) / 255.0
                 if a < 0.70 { continue }
-
                 let dr = min(1.0, Double(pixels[i]) / 255.0 / a) - bg.r
                 let dg = min(1.0, Double(pixels[i + 1]) / 255.0 / a) - bg.g
                 let db = min(1.0, Double(pixels[i + 2]) / 255.0 / a) - bg.b
                 let dist = sqrt(dr * dr + dg * dg + db * db)
-                if dist <= low { continue }
-                let strength = min(1.0, (dist - low) / max(0.04, high - low))
-                maskOut[i + 3] = UInt8((strength * edgeFade * 255.0).rounded())
+                let normalized = min(1.0, dist / normDenom)
+                scores[y * w + x] = UInt8((normalized * edgeFade * 255.0).rounded())
             }
         }
-
-        return try makeAlphaMask(from: &maskOut, width: w, height: h)
+        return scores
     }
 
     private static func makeAlphaMask(from bufferData: inout [UInt8], width: Int, height: Int) throws -> CGImage {

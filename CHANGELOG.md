@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.3.0 — 2026-11-30
+
+- Fetch native macOS multicolored folders (Default + Red, Orange, Yellow, Green, Blue, Purple, Gray) directly from `IconServices` via `QLThumbnailGenerator`, eliminating color shifts against Finder folders, with a calibrated Linear-sRGB `(Diffuse, Specular)` material shader for the custom Color Wheel.
+- Replace manual Embossed thresholding with macOS Vision (`VNGenerateForegroundInstanceMaskRequest`) foreground subject extraction, exposing a smooth Cutout strength slider only for opaque images and `.app` bundles.
+- Calibrate Folder App Logo defaults against native iCloud Drive app folders (`47%` / `480 px`, optical center `y = 561.5`) and automatically avoid double-shadowing icons that already carry an exterior shadow (including Icon Shadow's own App Icon exports).
+- Persist the last selected mode, preview background, settings, and symbol across launches, add a toolbar Remove Image (`⌘⌫`) button, unify the Emblem menu and 3-section HIG inspector, and support double-clicking any slider header to reset it individually.
+- Add `PrivacyInfo.xcprivacy` and `PRIVACY.md` for Mac App Store readiness.
+
 ## 1.2.0 — 2026-11-28
 
 - Add Folder Icon mode: generate custom macOS folder icons from any dropped image, `.app` bundle, or built-in SF Symbol (with search and custom symbol name input).

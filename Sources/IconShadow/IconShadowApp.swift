@@ -72,6 +72,11 @@ struct IconShadowApp: App {
                         model.open()
                     }
                 }.keyboardShortcut("o")
+                Button("Remove Image", systemImage: "xmark.circle") {
+                    model.clearImage()
+                }
+                .keyboardShortcut(.delete, modifiers: .command)
+                .disabled(!model.canClearImage)
                 if model.mode == .folder {
                     Button("Apply to Folder…", systemImage: "folder.badge.plus") {
                         model.applyToFolder()
@@ -89,12 +94,12 @@ struct IconShadowApp: App {
     }
 }
 
-enum EditorMode: String, CaseIterable, Sendable {
+enum EditorMode: String, CaseIterable, Codable, Sendable {
     case appIcon
     case folder
 }
 
-enum CanvasAppearance: String, CaseIterable, Sendable {
+enum CanvasAppearance: String, CaseIterable, Codable, Sendable {
     case auto
     case light
     case dark
@@ -124,12 +129,44 @@ enum CanvasAppearance: String, CaseIterable, Sendable {
     }
 }
 
-enum IconPreset: String, Sendable { case macOS26, macOS27, custom }
+enum IconPreset: String, Codable, Sendable {
+    case macOS26, macOS27, custom
+    static let defaultForCurrentOS: IconPreset = ProcessInfo.processInfo.operatingSystemVersion.majorVersion <= 26 ? .macOS26 : .macOS27
+}
+
+private struct SavedPreferences: Codable {
+    var mode: EditorMode = .appIcon
+    var canvasAppearance: CanvasAppearance = .auto
+    var preset: IconPreset = IconPreset.defaultForCurrentOS
+    var settings: IconSettings = IconSettings()
+    var folderSettings: FolderSettings = FolderSettings()
+    var selectedSymbolName: String?
+    var folderUsesSymbol: Bool = false
+    var folderUsesEmpty: Bool = false
+
+    init() {}
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let d = SavedPreferences()
+        mode = try c.decodeIfPresent(EditorMode.self, forKey: .mode) ?? d.mode
+        canvasAppearance = try c.decodeIfPresent(CanvasAppearance.self, forKey: .canvasAppearance) ?? d.canvasAppearance
+        preset = try c.decodeIfPresent(IconPreset.self, forKey: .preset) ?? d.preset
+        settings = try c.decodeIfPresent(IconSettings.self, forKey: .settings) ?? d.settings
+        folderSettings = try c.decodeIfPresent(FolderSettings.self, forKey: .folderSettings) ?? d.folderSettings
+        selectedSymbolName = try c.decodeIfPresent(String.self, forKey: .selectedSymbolName)
+        folderUsesSymbol = try c.decodeIfPresent(Bool.self, forKey: .folderUsesSymbol) ?? d.folderUsesSymbol
+        folderUsesEmpty = try c.decodeIfPresent(Bool.self, forKey: .folderUsesEmpty) ?? d.folderUsesEmpty
+    }
+}
 
 @MainActor @Observable
 final class EditorModel {
-    private static let defaultPreset: IconPreset = ProcessInfo.processInfo.operatingSystemVersion.majorVersion <= 26 ? .macOS26 : .macOS27
+    static let defaultPreset: IconPreset = IconPreset.defaultForCurrentOS
+    private static let preferencesKey = "IconShadow.savedPreferences.v1"
+
     var mode: EditorMode = .appIcon
+    var canvasAppearance: CanvasAppearance = .auto
     var source: IconSource?
     var output: CGImage?
     var filename = ""
@@ -154,6 +191,100 @@ final class EditorModel {
     private var renderRevision = 0
     private var isAdjusting = false
     private var activeFilePanel: NSSavePanel?
+    private let defaults: UserDefaults
+    private var isRestoring = false
+
+    init(defaults: UserDefaults = .standard) {
+        self.defaults = defaults
+        restorePreferences()
+    }
+
+    private func restorePreferences() {
+        isRestoring = true
+        defer { isRestoring = false }
+        if let data = defaults.data(forKey: Self.preferencesKey),
+           let saved = try? JSONDecoder().decode(SavedPreferences.self, from: data) {
+            mode = saved.mode
+            canvasAppearance = saved.canvasAppearance
+            preset = saved.preset
+            settings = saved.settings
+            folderSettings = saved.folderSettings
+            if folderSettings.colorPreset == .pink || folderSettings.colorPreset == .skyBlue {
+                if let rgb = folderSettings.colorPreset.targetRGB {
+                    folderSettings.customColor = rgb
+                    folderSettings.colorPreset = .custom
+                } else {
+                    folderSettings.colorPreset = .systemDefault
+                }
+            }
+            folderUsesEmpty = saved.folderUsesEmpty
+            if saved.folderUsesSymbol,
+               let symbol = saved.selectedSymbolName,
+               FolderIconRenderer.isValidSymbol(symbol),
+               let loaded = try? FolderIconRenderer.loadSymbol(symbol) {
+                selectedSymbolName = symbol
+                symbolSource = loaded
+                folderUsesSymbol = true
+                folderUsesEmpty = false
+            }
+        }
+        if mode == .folder {
+            ensureFolderBase()
+            updateFolderStatus()
+            updatePreview()
+        }
+    }
+
+    func savePreferences() {
+        guard !isRestoring else { return }
+        var saved = SavedPreferences()
+        saved.mode = mode
+        saved.canvasAppearance = canvasAppearance
+        saved.preset = preset
+        saved.settings = settings
+        saved.folderSettings = folderSettings
+        saved.selectedSymbolName = selectedSymbolName
+        saved.folderUsesSymbol = folderUsesSymbol
+        saved.folderUsesEmpty = folderUsesEmpty
+        if let data = try? JSONEncoder().encode(saved) {
+            defaults.set(data, forKey: Self.preferencesKey)
+        }
+    }
+
+    func cycleCanvasAppearance() {
+        canvasAppearance = canvasAppearance.next
+        savePreferences()
+    }
+
+    var canClearImage: Bool {
+        guard !loading, !busy else { return false }
+        switch mode {
+        case .appIcon: return source != nil
+        case .folder: return activeFolderArtwork != nil
+        }
+    }
+
+    func clearImage() {
+        guard canClearImage else { return }
+        loadID = UUID()
+        switch mode {
+        case .appIcon:
+            source = nil
+            filename = ""
+            output = nil
+            status = String(localized: "Image or App")
+        case .folder:
+            source = nil
+            filename = ""
+            selectedSymbolName = nil
+            symbolSource = nil
+            folderUsesSymbol = false
+            folderUsesEmpty = false
+            updateFolderStatus()
+            updatePreview()
+        }
+        savePreferences()
+    }
 
     var activeFolderArtwork: IconSource? {
         if folderUsesEmpty { return nil }
@@ -203,6 +334,7 @@ final class EditorModel {
                 status = String(localized: "Image or App")
             }
         }
+        savePreferences()
     }
 
     func ensureFolderBase() {
@@ -217,17 +349,29 @@ final class EditorModel {
     func applyPreset(_ value: IconPreset) {
         preset = value
         if value != .custom { settings = IconSettings() }
+        savePreferences()
     }
 
     func reset() {
         if preset == .custom { preset = Self.defaultPreset }
         settings = IconSettings()
+        savePreferences()
+    }
+
+    func setFolderStyle(_ newStyle: FolderStyle) {
+        let oldStyle = folderSettings.style
+        guard oldStyle != newStyle else { return }
+        if folderSettings.scale == FolderSettings.defaultScale(for: oldStyle) {
+            folderSettings.scale = FolderSettings.defaultScale(for: newStyle)
+        }
+        folderSettings.style = newStyle
+        savePreferences()
+        updatePreview()
     }
 
     func resetFolderSettings() {
-        let keepStyle = folderSettings.style
-        folderSettings = FolderSettings()
-        folderSettings.style = keepStyle
+        folderSettings = FolderSettings.defaults(for: folderSettings.style)
+        savePreferences()
         updatePreview()
     }
 
@@ -238,10 +382,11 @@ final class EditorModel {
             symbolSource = loaded
             folderUsesSymbol = true
             folderUsesEmpty = false
-            folderSettings.style = .embossed
+            setFolderStyle(.embossed)
             if mode != .folder { mode = .folder }
             ensureFolderBase()
             updateFolderStatus()
+            savePreferences()
             updatePreview()
         } catch {
             self.error = error.localizedDescription
@@ -253,6 +398,7 @@ final class EditorModel {
         folderUsesSymbol = false
         folderUsesEmpty = false
         updateFolderStatus()
+        savePreferences()
         updatePreview()
     }
 
@@ -262,6 +408,7 @@ final class EditorModel {
         selectedSymbolName = nil
         symbolSource = nil
         updateFolderStatus()
+        savePreferences()
         updatePreview()
     }
 
@@ -338,7 +485,7 @@ final class EditorModel {
                 source = loaded; filename = baseName.isEmpty ? "Icon" : baseName
                 folderUsesSymbol = false
                 folderUsesEmpty = false
-                if isApp { folderSettings.style = .appLogo }
+                if isApp { setFolderStyle(.appLogo) }
                 loading = false; loadingURL = nil; output = nil
                 if mode == .folder {
                     ensureFolderBase()
@@ -346,6 +493,7 @@ final class EditorModel {
                 } else {
                     status = "\(url.lastPathComponent) · \(loaded.width) × \(loaded.height)"
                 }
+                savePreferences()
                 updatePreview()
             } catch {
                 guard loadID == id else { return }
@@ -536,13 +684,13 @@ final class EditorModel {
 struct ContentView: View {
     @Bindable var model: EditorModel
     @Environment(\.colorScheme) private var systemColorScheme
-    @State private var canvasAppearance: CanvasAppearance = .auto
     @State private var comparison = false
     @State private var targeted = false
     @State private var showingSymbolPicker = false
+    @State private var colorPanelBridge = FolderColorPanelBridge()
 
     private var isDarkCanvas: Bool {
-        switch canvasAppearance {
+        switch model.canvasAppearance {
         case .auto: systemColorScheme == .dark
         case .light: false
         case .dark: true
@@ -593,13 +741,23 @@ struct ContentView: View {
         }
         .navigationTitle("Icon Shadow")
         .inspector(isPresented: .constant(true)) {
-            inspector.inspectorColumnWidth(min: 260, ideal: 280, max: 320)
+            inspector.inspectorColumnWidth(min: 272, ideal: 288, max: 320)
         }
         .toolbar {
             ToolbarItem(placement: .navigation) {
                 Button("Open…", systemImage: "folder") { model.open() }
                     .labelStyle(.iconOnly)
                     .help("Open Image or App (⌘O)").disabled(model.loading)
+            }
+            ToolbarItem(placement: .navigation) {
+                Button {
+                    model.clearImage()
+                } label: {
+                    Label("Remove Image", systemImage: "xmark.circle")
+                }
+                .labelStyle(.iconOnly)
+                .help("Remove Image (⌘⌫)")
+                .disabled(!model.canClearImage)
             }
             ToolbarItem(placement: .principal) {
                 Picker("Mode", selection: Binding(get: { model.mode }, set: { model.switchMode($0) })) {
@@ -618,20 +776,28 @@ struct ContentView: View {
             }
             ToolbarItem(placement: .primaryAction) {
                 Button {
-                    canvasAppearance = canvasAppearance.next
+                    model.cycleCanvasAppearance()
                 } label: {
-                    Label("Background", systemImage: canvasAppearance.symbolName)
+                    Label("Background", systemImage: model.canvasAppearance.symbolName)
                 }
                 .labelStyle(.iconOnly)
-                .help(canvasAppearance.helpText)
-                .accessibilityLabel(Text(canvasAppearance.helpText))
+                .help(model.canvasAppearance.helpText)
+                .accessibilityLabel(Text(model.canvasAppearance.helpText))
             }
+        }
+        .onDisappear {
+            colorPanelBridge.unbind()
+        }
+        .onChange(of: model.canCompare) {
+            if !model.canCompare { comparison = false }
         }
         .onChange(of: model.settings) {
             if model.settings != IconSettings() { model.preset = .custom }
+            model.savePreferences()
             if model.mode == .appIcon { model.updatePreview() }
         }
         .onChange(of: model.folderSettings) {
+            model.savePreferences()
             if model.mode == .folder { model.updatePreview() }
         }
         .dropDestination(for: URL.self) { urls, _ in
@@ -673,14 +839,32 @@ struct ContentView: View {
         .safeAreaInset(edge: .bottom, spacing: 0) {
             VStack(spacing: 0) {
                 Divider()
-                VStack(spacing: 8) {
-                    if model.mode == .folder {
+                if model.mode == .folder {
+                    VStack(spacing: 8) {
                         Button { model.applyToFolder() } label: {
                             Label("Apply to Folder…", systemImage: "folder.badge.plus")
                                 .frame(maxWidth: .infinity)
                         }
                         .buttonStyle(.borderedProminent)
+                        .controlSize(.large)
+
+                        HStack(spacing: 8) {
+                            Button { model.export(icns: false) } label: {
+                                Text("PNG…").frame(maxWidth: .infinity)
+                            }
+                            .buttonStyle(.bordered)
+                            .help("Export PNG… (⇧⌘E)")
+                            Button { model.export(icns: true) } label: {
+                                Text("ICNS…").frame(maxWidth: .infinity)
+                            }
+                            .buttonStyle(.bordered)
+                            .help("Export ICNS… (⌘E)")
+                        }
+                        .controlSize(.regular)
                     }
+                    .disabled(model.output == nil || model.busy || model.loading)
+                    .padding(14)
+                } else {
                     HStack(spacing: 8) {
                         Button { model.export(icns: false) } label: {
                             Text("PNG…").frame(maxWidth: .infinity)
@@ -690,13 +874,13 @@ struct ContentView: View {
                         Button { model.export(icns: true) } label: {
                             Text("ICNS…").frame(maxWidth: .infinity)
                         }
-                        .buttonStyle(.bordered)
+                        .buttonStyle(.borderedProminent)
                         .help("Export ICNS… (⌘E)")
                     }
+                    .controlSize(.large)
+                    .disabled(model.output == nil || model.busy || model.loading)
+                    .padding(14)
                 }
-                .controlSize(.large)
-                .disabled(model.output == nil || model.busy || model.loading)
-                .padding(14)
             }
             .background(.bar)
         }
@@ -723,81 +907,103 @@ struct ContentView: View {
             }
         }
         Section("Artwork") {
-            parameter("Scale", value: $model.settings.scale, range: 30...100, unit: "%")
-            parameter("X", value: $model.settings.horizontal, range: -180...180)
-            parameter("Y", value: $model.settings.vertical, range: -180...180)
-        }
-        Section("Shadow") {
-            parameter("Opacity", value: $model.settings.shadowOpacity, range: 0...0.7, unit: "%", multiplier: 100)
-            parameter("Blur", value: $model.settings.shadowBlur, range: 0...60)
-            parameter("Offset", value: $model.settings.shadowOffset, range: -40...60)
-        }
-        Section {
+            parameter("Scale", value: $model.settings.scale, range: 30...100, defaultValue: IconSettings().scale, unit: "%")
+            parameter("X", value: $model.settings.horizontal, range: -180...180, defaultValue: 0)
+            parameter("Y", value: $model.settings.vertical, range: -180...180, defaultValue: 0)
             Toggle("Round Mask", isOn: $model.settings.fitToMask)
                 .help("Fit to the native continuous-corner mask while preserving the artwork’s proportions.")
             Toggle("Trim Edges", isOn: $model.settings.trimTransparentEdges)
                 .help("Remove transparent padding before scaling the artwork.")
+        }
+        Section("Shadow") {
+            parameter("Opacity", value: $model.settings.shadowOpacity, range: 0...0.7, defaultValue: IconSettings().shadowOpacity, unit: "%", multiplier: 100)
+            parameter("Blur", value: $model.settings.shadowBlur, range: 0...60, defaultValue: IconSettings().shadowBlur)
+            parameter("Offset", value: $model.settings.shadowOffset, range: -40...60, defaultValue: IconSettings().shadowOffset)
         }
     }
 
     @ViewBuilder
     private var folderInspectorSections: some View {
         Section {
-            Picker("Style", selection: $model.folderSettings.style) {
+            Picker("Style", selection: Binding(get: { model.folderSettings.style }, set: { model.setFolderStyle($0) })) {
                 Text("Logo").tag(FolderStyle.appLogo)
                 Text("Embossed").tag(FolderStyle.embossed)
             }
             .pickerStyle(.segmented)
             .labelsHidden()
 
-            HStack(spacing: 6) {
+            HStack(spacing: 8) {
                 Text("Emblem")
                 Spacer()
-                Button {
-                    showingSymbolPicker = true
+                Menu {
+                    Button {
+                        showingSymbolPicker = true
+                    } label: {
+                        Label("Choose Symbol…", systemImage: "sparkles")
+                    }
+                    Button {
+                        model.open()
+                    } label: {
+                        Label("Choose File…", systemImage: "folder")
+                    }
+                    if model.canRestoreFileInFolder {
+                        Button {
+                            model.useDroppedArtworkInFolder()
+                        } label: {
+                            Label(String(format: String(localized: "Use Dropped File (%@)"), model.filename), systemImage: "photo")
+                        }
+                    }
+                    if model.activeFolderArtwork != nil {
+                        Divider()
+                        Button {
+                            model.clearFolderEmblem()
+                        } label: {
+                            Label("None", systemImage: "slash.circle")
+                        }
+                    }
                 } label: {
                     HStack(spacing: 4) {
-                        Image(systemName: model.folderUsesSymbol ? (model.selectedSymbolName ?? "sparkles") : "square.grid.2x2")
-                            .font(.system(size: 11, weight: .medium))
+                        if model.folderUsesSymbol, let sym = model.selectedSymbolName {
+                            Image(systemName: sym)
+                                .font(.system(size: 11, weight: .medium))
+                        } else if model.activeFolderArtwork != nil {
+                            Image(systemName: "app.dashed")
+                                .font(.system(size: 11, weight: .medium))
+                        }
                         Text(model.folderEmblemSummary)
                             .lineLimit(1)
                             .truncationMode(.middle)
-                            .frame(maxWidth: 110, alignment: .trailing)
                     }
+                    .frame(maxWidth: 136, alignment: .trailing)
                 }
+                .menuStyle(.button)
                 .controlSize(.small)
-                .help("Symbols…")
+                .fixedSize(horizontal: true, vertical: false)
                 .popover(isPresented: $showingSymbolPicker, arrowEdge: .leading) {
                     SymbolPickerView(selected: model.selectedSymbolName) { name in
                         model.selectSymbol(name)
                         showingSymbolPicker = false
                     }
                 }
-                if model.canRestoreFileInFolder {
-                    Button {
-                        model.useDroppedArtworkInFolder()
-                    } label: {
-                        Image(systemName: "photo")
-                            .foregroundStyle(.secondary)
-                    }
-                    .buttonStyle(.plain)
-                    .help(String(format: String(localized: "Use Dropped File (%@)"), model.filename))
-                }
-                if model.activeFolderArtwork != nil {
-                    Button {
-                        model.clearFolderEmblem()
-                    } label: {
-                        Image(systemName: "xmark.circle.fill")
-                            .foregroundStyle(.secondary)
-                    }
-                    .buttonStyle(.plain)
-                    .help("Clear Emblem")
-                    .accessibilityLabel("Clear Emblem")
-                }
             }
+
+            FolderColorPaletteView(
+                preset: $model.folderSettings.colorPreset,
+                customColor: $model.folderSettings.customColor,
+                onOpenCustomColorPanel: {
+                    model.folderSettings.colorPreset = .custom
+                    colorPanelBridge.open(initial: model.folderSettings.customColor) { updated in
+                        model.folderSettings.customColor = updated
+                        model.folderSettings.colorPreset = .custom
+                    }
+                }
+            )
+
+            Toggle("Paper Sheet", isOn: $model.folderSettings.hasFiles)
+                .help("Show a white paper sheet tucked inside the folder, matching non-empty macOS folders.")
         } header: {
             HStack {
-                Text("Style")
+                Text("Appearance")
                 Spacer()
                 Button("Reset") { model.resetFolderSettings() }
                     .buttonStyle(.borderless)
@@ -806,39 +1012,49 @@ struct ContentView: View {
             }
         }
 
-        Section("Folder") {
-            FolderColorPaletteView(
-                preset: $model.folderSettings.colorPreset,
-                customColor: $model.folderSettings.customColor
+        Section("Layout") {
+            parameter(
+                "Scale",
+                value: $model.folderSettings.scale,
+                range: 15...65,
+                defaultValue: FolderSettings.defaultScale(for: model.folderSettings.style),
+                unit: "%"
             )
-            Toggle("Paper Sheet", isOn: $model.folderSettings.hasFiles)
-                .help("Show a white paper sheet tucked inside the folder, matching non-empty macOS folders.")
+            parameter("X", value: $model.folderSettings.horizontal, range: -220...220, defaultValue: 0)
+            parameter("Y", value: $model.folderSettings.vertical, range: -220...220, defaultValue: 0)
+            Toggle("Trim Edges", isOn: $model.folderSettings.trimTransparentEdges)
+                .help("Remove transparent padding before scaling the artwork.")
         }
 
-        Section("Layout") {
-            parameter("Scale", value: $model.folderSettings.scale, range: 15...65, unit: "%")
-            parameter("X", value: $model.folderSettings.horizontal, range: -220...220)
-            parameter("Y", value: $model.folderSettings.vertical, range: -220...220)
+        Section("Effects") {
             if model.folderSettings.style == .embossed {
-                parameter("Depth", value: $model.folderSettings.embossDepth, range: 0...1.5, unit: "%", multiplier: 100)
-                parameter("Threshold", value: $model.folderSettings.embossThreshold, range: 0...1, unit: "%", multiplier: 100)
+                parameter("Depth", value: $model.folderSettings.embossDepth, range: 0...1.5, defaultValue: 1.0, unit: "%", multiplier: 100)
+                if model.activeFolderArtwork?.isOpaqueTile == true {
+                    parameter("Cutout", value: $model.folderSettings.embossThreshold, range: 0...1, defaultValue: 0.50, unit: "%", multiplier: 100)
+                        .help("Adjust background removal strength for opaque images and apps.")
+                }
             } else {
-                parameter("Shadow", value: $model.folderSettings.badgeShadowOpacity, range: 0...0.6, unit: "%", multiplier: 100)
+                if model.activeFolderArtwork?.hasExteriorShadow != true || model.folderSettings.roundLogoCorners {
+                    parameter("Shadow", value: $model.folderSettings.badgeShadowOpacity, range: 0...0.6, defaultValue: 0.22, unit: "%", multiplier: 100)
+                }
                 Toggle("Round Corners", isOn: $model.folderSettings.roundLogoCorners)
                     .help("Clip square artwork with native continuous corners.")
             }
-            Toggle("Trim Edges", isOn: $model.folderSettings.trimTransparentEdges)
-                .help("Remove transparent padding before scaling the artwork.")
         }
     }
 
     private var isDefaultFolderSettings: Bool {
-        var reference = FolderSettings()
-        reference.style = model.folderSettings.style
-        return model.folderSettings == reference
+        model.folderSettings == FolderSettings.defaults(for: model.folderSettings.style)
     }
 
-    private func parameter(_ title: LocalizedStringKey, value: Binding<Double>, range: ClosedRange<Double>, unit: String = "px", multiplier: Double = 1) -> some View {
+    private func parameter(
+        _ title: LocalizedStringKey,
+        value: Binding<Double>,
+        range: ClosedRange<Double>,
+        defaultValue: Double,
+        unit: String = "px",
+        multiplier: Double = 1
+    ) -> some View {
         VStack(spacing: 4) {
             HStack {
                 Text(title)
@@ -846,107 +1062,197 @@ struct ContentView: View {
                 Text("\(Int((value.wrappedValue * multiplier).rounded()))\(unit == "%" ? "%" : " px")")
                     .monospacedDigit().foregroundStyle(.secondary)
             }
+            .contentShape(Rectangle())
+            .onTapGesture(count: 2) {
+                value.wrappedValue = defaultValue
+            }
+            .help("Double-click to reset")
             Slider(value: value, in: range, onEditingChanged: model.setAdjusting)
                 .controlSize(.small).accessibilityLabel(title)
         }.padding(.vertical, 3)
     }
 }
 
+@MainActor
+private final class FolderColorPanelBridge: NSObject {
+    private var onSelect: ((FolderRGB) -> Void)?
+    private var isSyncing = false
+
+    func open(initial: FolderRGB, onSelect: @escaping (FolderRGB) -> Void) {
+        self.onSelect = onSelect
+        let panel = NSColorPanel.shared
+        panel.showsAlpha = false
+        isSyncing = true
+        panel.color = NSColor(srgbRed: initial.red, green: initial.green, blue: initial.blue, alpha: 1)
+        isSyncing = false
+        panel.setTarget(self)
+        panel.setAction(#selector(handleColorChange(_:)))
+        panel.makeKeyAndOrderFront(nil)
+    }
+
+    func unbind() {
+        let panel = NSColorPanel.shared
+        panel.setTarget(nil)
+        panel.setAction(nil)
+        onSelect = nil
+    }
+
+    @objc private func handleColorChange(_ sender: NSColorPanel) {
+        guard !isSyncing, let srgb = sender.color.usingColorSpace(.sRGB) else { return }
+        onSelect?(FolderRGB(
+            red: Double(srgb.redComponent),
+            green: Double(srgb.greenComponent),
+            blue: Double(srgb.blueComponent)
+        ))
+    }
+}
+
 private struct FolderColorPaletteView: View {
     @Binding var preset: FolderColorPreset
     @Binding var customColor: FolderRGB
+    let onOpenCustomColorPanel: () -> Void
 
     private let presets: [FolderColorPreset] = [
-        .systemDefault, .skyBlue, .blue, .purple, .pink,
-        .red, .orange, .yellow, .green, .graphite,
+        .systemDefault, .red, .orange, .yellow,
+        .green, .blue, .purple, .graphite,
     ]
 
-    private var customColorBinding: Binding<Color> {
-        Binding(
-            get: {
-                Color(.sRGB, red: customColor.red, green: customColor.green, blue: customColor.blue, opacity: 1)
-            },
-            set: { newValue in
-                if let srgb = NSColor(newValue).usingColorSpace(.sRGB) {
-                    customColor = FolderRGB(
-                        red: Double(srgb.redComponent),
-                        green: Double(srgb.greenComponent),
-                        blue: Double(srgb.blueComponent)
-                    )
-                    preset = .custom
-                }
-            }
-        )
-    }
+    private static let rainbowGradient = AngularGradient(
+        colors: [
+            Color(.sRGB, red: 0.96, green: 0.36, blue: 0.36),
+            Color(.sRGB, red: 0.98, green: 0.65, blue: 0.24),
+            Color(.sRGB, red: 0.97, green: 0.85, blue: 0.25),
+            Color(.sRGB, red: 0.35, green: 0.82, blue: 0.46),
+            Color(.sRGB, red: 0.24, green: 0.78, blue: 0.92),
+            Color(.sRGB, red: 0.26, green: 0.52, blue: 0.96),
+            Color(.sRGB, red: 0.72, green: 0.42, blue: 0.92),
+            Color(.sRGB, red: 0.96, green: 0.38, blue: 0.64),
+            Color(.sRGB, red: 0.96, green: 0.36, blue: 0.36),
+        ],
+        center: .center
+    )
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 6), spacing: 10) {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Text("Color")
+                Spacer()
+                Text(label(for: preset))
+                    .foregroundStyle(.secondary)
+            }
+
+            HStack(spacing: 0) {
                 ForEach(presets) { item in
-                    Button {
-                        preset = item
-                    } label: {
-                        swatch(for: item, selected: preset == item)
-                    }
-                    .buttonStyle(.plain)
-                    .help(label(for: item))
-                    .accessibilityLabel(label(for: item))
+                    swatchButton(for: item)
+                    Spacer(minLength: 2)
                 }
-                ZStack {
-                    ColorPicker("", selection: customColorBinding, supportsOpacity: false)
-                        .labelsHidden()
-                        .help("Custom Color")
-                    if preset == .custom {
-                        Circle()
-                            .strokeBorder(Color.accentColor, lineWidth: 2)
-                            .frame(width: 26, height: 26)
-                            .allowsHitTesting(false)
-                    }
-                }
-                .frame(width: 26, height: 26)
+                customWheelButton
             }
         }
-        .padding(.vertical, 4)
+        .padding(.vertical, 2)
+    }
+
+    private func swatchButton(for item: FolderColorPreset) -> some View {
+        let selected = preset == item
+        return Button {
+            preset = item
+        } label: {
+            swatch(for: item, selected: selected)
+        }
+        .buttonStyle(.plain)
+        .help(label(for: item))
+        .accessibilityLabel(label(for: item))
+        .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+
+    private var customWheelButton: some View {
+        let selected = preset == .custom
+        return Button {
+            onOpenCustomColorPanel()
+        } label: {
+            ZStack {
+                if selected {
+                    Circle()
+                        .strokeBorder(Self.rainbowGradient, lineWidth: 2.5)
+                    Circle()
+                        .fill(Color(.sRGB, red: customColor.red, green: customColor.green, blue: customColor.blue))
+                        .frame(width: 11, height: 11)
+                        .overlay {
+                            Circle()
+                                .strokeBorder(Color.primary.opacity(0.14), lineWidth: 0.5)
+                        }
+                } else {
+                    Circle()
+                        .strokeBorder(Self.rainbowGradient, lineWidth: 4.5)
+                    Circle()
+                        .strokeBorder(Color.primary.opacity(0.14), lineWidth: 0.5)
+                }
+            }
+            .frame(width: 18, height: 18)
+            .overlay {
+                if selected {
+                    Circle()
+                        .strokeBorder(Color.primary.opacity(0.45), lineWidth: 1.5)
+                        .frame(width: 22, height: 22)
+                }
+            }
+            .frame(width: 22, height: 22)
+            .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .help("Custom Color…")
+        .accessibilityLabel("Custom Color…")
+        .accessibilityAddTraits(selected ? .isSelected : [])
     }
 
     @ViewBuilder
     private func swatch(for item: FolderColorPreset, selected: Bool) -> some View {
         ZStack {
             if item == .systemDefault {
-                Circle()
-                    .fill(
-                        LinearGradient(
-                            colors: [Color(.sRGB, red: 0.45, green: 0.82, blue: 0.98), Color(.sRGB, red: 0.25, green: 0.68, blue: 0.92)],
-                            startPoint: .top,
-                            endPoint: .bottom
+                // Split two-tone swatch (left native sky-blue, right neutral surface) unmistakably
+                // communicates "System Default / Untinted" without colliding with solid Blue.
+                ZStack {
+                    Circle()
+                        .fill(Color.primary.opacity(0.08))
+                    HalfCircleLeft()
+                        .fill(
+                            LinearGradient(
+                                colors: [
+                                    Color(.sRGB, red: 0.45, green: 0.82, blue: 0.98),
+                                    Color(.sRGB, red: 0.28, green: 0.70, blue: 0.94),
+                                ],
+                                startPoint: .top,
+                                endPoint: .bottom
+                            )
                         )
-                    )
-                    .frame(width: 20, height: 20)
-                    .overlay {
-                        Image(systemName: "macwindow")
-                            .font(.system(size: 9, weight: .semibold))
-                            .foregroundStyle(.white.opacity(0.9))
-                    }
+                }
+                .frame(width: 18, height: 18)
+                .overlay {
+                    Circle()
+                        .strokeBorder(Color.primary.opacity(0.22), lineWidth: 0.75)
+                }
             } else if let rgb = item.targetRGB {
                 Circle()
                     .fill(Color(.sRGB, red: rgb.red, green: rgb.green, blue: rgb.blue))
-                    .frame(width: 20, height: 20)
+                    .frame(width: 18, height: 18)
+                    .overlay {
+                        Circle()
+                            .strokeBorder(Color.primary.opacity(0.16), lineWidth: 0.75)
+                    }
             }
-            Circle()
-                .strokeBorder(Color.primary.opacity(0.18), lineWidth: 0.75)
-                .frame(width: 20, height: 20)
             if selected {
                 Circle()
-                    .strokeBorder(Color.accentColor, lineWidth: 2)
-                    .frame(width: 26, height: 26)
+                    .strokeBorder(Color.primary.opacity(0.45), lineWidth: 1.5)
+                    .frame(width: 22, height: 22)
             }
         }
-        .frame(width: 26, height: 26)
+        .frame(width: 22, height: 22)
+        .contentShape(Circle())
     }
 
     private func label(for item: FolderColorPreset) -> LocalizedStringKey {
         switch item {
-        case .systemDefault: "System Default"
+        case .systemDefault: "Default"
         case .skyBlue: "Sky Blue"
         case .blue: "Blue"
         case .purple: "Purple"
@@ -955,9 +1261,21 @@ private struct FolderColorPaletteView: View {
         case .orange: "Orange"
         case .yellow: "Yellow"
         case .green: "Green"
-        case .graphite: "Graphite"
-        case .custom: "Custom Color"
+        case .graphite: "Gray"
+        case .custom: "Custom"
         }
+    }
+}
+
+private struct HalfCircleLeft: Shape {
+    func path(in rect: CGRect) -> Path {
+        var path = Path()
+        let center = CGPoint(x: rect.midX, y: rect.midY)
+        let radius = min(rect.width, rect.height) / 2
+        path.move(to: center)
+        path.addArc(center: center, radius: radius, startAngle: .degrees(90), endAngle: .degrees(270), clockwise: false)
+        path.closeSubpath()
+        return path
     }
 }
 
