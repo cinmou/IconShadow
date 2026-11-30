@@ -4,6 +4,7 @@
 
 - Add clickable Privacy Policy and Technical Support links to the standard About panel and Help menu, with `Copyright © 2026 Ruhongyi Liu`.
 - Default Folder Icon mode to show the populated white paper sheet (`hasFiles = true`) out of the box.
+- Remove built-in SF Symbols folder export presets and unused third-party Lucide license so the app bundle contains 100% original artwork and focuses Folder Icon mode on custom images and `.app` bundles.
 
 ## 1.3.0 — 2026-11-30
 

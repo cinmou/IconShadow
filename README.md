@@ -8,13 +8,17 @@
 Drop in an image or a macOS application, adjust the icon’s size and shadow, and export an ICNS ready to use in Finder. Icon Shadow runs locally and does not upload your artwork.
 
 <p align="center">
-  <img src="docs/screenshots/comparison-en.png" width="960" alt="Original and processed icons with live artwork and shadow controls">
+  <img src="docs/screenshots/comparison-en.png" width="960" alt="App Icon mode: original and processed icons with live artwork and shadow controls">
+</p>
+
+<p align="center">
+  <img src="docs/screenshots/folder-en.png" width="960" alt="Folder Icon mode: custom macOS folder icon with native Finder colors and App Logo badge">
 </p>
 
 ## Features
 
 - **App Icon mode:** Add calibrated macOS drop shadows, continuous-corner masking, and automatic transparent-edge trimming to images or `.app` icons.
-- **Folder Icon mode:** Create custom macOS folder icons with full-color **App Logo** badges (calibrated to Apple's `480 px` / `47%` ratio) or native 3-layer **Embossed** glyphs with macOS Vision smart subject cutouts from any image, `.app`, or built-in SF Symbol.
+- **Folder Icon mode:** Create custom macOS folder icons with full-color **App Logo** badges (calibrated to Apple's `480 px` / `47%` ratio) or native 3-layer **Embossed** glyphs with macOS Vision smart subject cutouts from any image or `.app`.
 - **Native folder colors & paper sheet:** Pixel-exact Finder colors (Default, Red, Orange, Yellow, Green, Blue, Purple, Gray) rendered directly via `QLThumbnailGenerator`, a custom Color Wheel, and an optional white paper sheet matching non-empty macOS folders.
 - **Apply to Folder… (`⇧⌘A`):** Apply generated multi-resolution icons directly to any folder via the native folder picker, or export 1024 × 1024 PNG and multi-resolution ICNS.
 - Native image decoding: PNG, ICNS, JPEG, TIFF, HEIC, GIF, BMP, ICO, WebP and other Image I/O formats supported by your macOS version, plus native SVG/PDF rasterization.

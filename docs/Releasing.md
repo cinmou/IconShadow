@@ -43,6 +43,6 @@ Only the DMG and checksum file are distribution assets. Do not publish local log
 
 ## Artwork and dependencies
 
-`Artwork/IconShadow.icon` is the application icon source. Xcode compiles the layered catalog and legacy ICNS automatically. The app's window symbol comes from Lucide under ISC; its license is bundled in Resources, alongside the project's MIT license. No third-party runtime framework is bundled.
+`Artwork/IconShadow.icon` is the original layered application icon source. Xcode compiles the layered catalog and legacy ICNS automatically. The project's MIT license is bundled in Resources, and no third-party artwork or runtime frameworks are bundled.
 
 The DMG layout follows the existing MicaGo packaging workflow and uses create-dmg. Its background is 1320 × 840 pixels at 144 DPI; Finder's window and icon positions are 660 × 420 points, with the app at (180, 216) and Applications at (480, 216). Window dimensions are derived from the PNG’s DPI, as in MicaGo.

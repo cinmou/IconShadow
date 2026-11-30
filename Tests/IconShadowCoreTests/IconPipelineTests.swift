@@ -282,15 +282,36 @@ final class IconPipelineTests: XCTestCase {
         try report.write(to: root.appendingPathComponent("report.txt"), atomically: true, encoding: .utf8)
     }
 
+    private func vectorEmblemFixture(star: Bool = false) throws -> IconSource {
+        let ctx = try IconRenderer.context(1024)
+        ctx.setFillColor(CGColor(gray: 0, alpha: 1))
+        if star {
+            // Original 4-point sparkle diamond emblem
+            let path = CGMutablePath()
+            path.move(to: CGPoint(x: 512, y: 924))
+            path.addQuadCurve(to: CGPoint(x: 924, y: 512), control: CGPoint(x: 580, y: 580))
+            path.addQuadCurve(to: CGPoint(x: 512, y: 100), control: CGPoint(x: 580, y: 444))
+            path.addQuadCurve(to: CGPoint(x: 100, y: 512), control: CGPoint(x: 444, y: 444))
+            path.addQuadCurve(to: CGPoint(x: 512, y: 924), control: CGPoint(x: 444, y: 580))
+            path.closeSubpath()
+            ctx.addPath(path)
+            ctx.fillPath()
+        } else {
+            // Original layered rounded-square monogram emblem
+            ctx.addPath(CGPath(roundedRect: CGRect(x: 180, y: 300, width: 420, height: 420), cornerWidth: 96, cornerHeight: 96, transform: nil))
+            ctx.addPath(CGPath(roundedRect: CGRect(x: 424, y: 180, width: 420, height: 420), cornerWidth: 96, cornerHeight: 96, transform: nil))
+            ctx.fillPath()
+        }
+        return try IconSource(image: XCTUnwrap(ctx.makeImage()))
+    }
+
     func testFolderIconRenderingColorsEmbossAndApply() async throws {
-        let (base, hammer, swiftSym, calcApp) = try await MainActor.run {
+        let vectorMark = try vectorEmblemFixture(star: false)
+        let starMark = try vectorEmblemFixture(star: true)
+        let (base, calcApp) = try await MainActor.run {
             let base = try FolderIconRenderer.prepareSystemFolderBase()
-            let hammer = try FolderIconRenderer.loadSymbol("hammer.fill")
-            let swiftSym = try FolderIconRenderer.loadSymbol("swift")
-            XCTAssertTrue(FolderIconRenderer.isValidSymbol("hammer.fill"))
-            XCTAssertFalse(FolderIconRenderer.isValidSymbol("definitely.not.a.real.symbol.xyz"))
             let calc = try NativeIconImporter.load(URL(fileURLWithPath: "/System/Applications/Calculator.app"))
-            return (base, hammer, swiftSym, calc)
+            return (base, calc)
         }
         XCTAssertGreaterThan(base.pocketTopY, 220)
         XCTAssertLessThan(base.pocketTopY, 320)
@@ -299,21 +320,21 @@ final class IconPipelineTests: XCTestCase {
 
         // Render contact sheet of empty vs non-empty (paper sheet) + all presets + App Logo + Embossed.
         let presets: [(FolderColorPreset, IconSource?, FolderStyle, Bool)] = [
-            (.systemDefault, hammer, .embossed, false),
-            (.systemDefault, hammer, .embossed, true),
-            (.blue, hammer, .embossed, true),
-            (.purple, swiftSym, .embossed, true),
-            (.pink, hammer, .embossed, true),
-            (.red, hammer, .embossed, true),
-            (.orange, hammer, .embossed, false),
-            (.yellow, hammer, .embossed, true),
-            (.green, hammer, .embossed, true),
-            (.graphite, hammer, .embossed, true),
+            (.systemDefault, vectorMark, .embossed, false),
+            (.systemDefault, vectorMark, .embossed, true),
+            (.blue, vectorMark, .embossed, true),
+            (.purple, starMark, .embossed, true),
+            (.pink, vectorMark, .embossed, true),
+            (.red, vectorMark, .embossed, true),
+            (.orange, vectorMark, .embossed, false),
+            (.yellow, vectorMark, .embossed, true),
+            (.green, vectorMark, .embossed, true),
+            (.graphite, vectorMark, .embossed, true),
             (.systemDefault, calcApp, .appLogo, false),
             (.systemDefault, calcApp, .appLogo, true),
             (.blue, calcApp, .appLogo, true),
             (.skyBlue, calcApp, .embossed, true),
-            (.custom, swiftSym, .embossed, true),
+            (.custom, starMark, .embossed, true),
         ]
 
         let cols = 5, rows = 3, tile = 256
@@ -353,9 +374,9 @@ final class IconPipelineTests: XCTestCase {
         XCTAssertGreaterThan(fullBytes[offset + 1], 235)
         XCTAssertGreaterThan(fullBytes[offset + 2], 235)
 
-        // Verify opacity profile distinguishes transparent symbols from opaque .app plates and shadowed exports.
-        XCTAssertFalse(hammer.isOpaqueTile)
-        XCTAssertFalse(hammer.hasExteriorShadow)
+        // Verify opacity profile distinguishes transparent emblems from opaque .app plates and shadowed exports.
+        XCTAssertFalse(starMark.isOpaqueTile)
+        XCTAssertFalse(starMark.hasExteriorShadow)
         XCTAssertTrue(calcApp.isOpaqueTile)
         XCTAssertTrue(calcApp.hasRoundedPlateCorners)
         XCTAssertTrue(calcApp.hasExteriorShadow)

@@ -141,17 +141,6 @@ public struct FolderSettings: Equatable, Codable, Sendable {
     }
 }
 
-public struct FolderSymbolPreset: Identifiable, Hashable, Sendable {
-    public let name: String
-    public let keywords: String
-    public var id: String { name }
-
-    public init(_ name: String, _ keywords: String) {
-        self.name = name
-        self.keywords = keywords
-    }
-}
-
 public struct FolderBaseMetrics: Sendable {
     /// Native 1024x1024 folder RGBA pixels (premultipliedLast, sRGB) in top-left row order.
     let pixels: [UInt8]
@@ -176,54 +165,6 @@ public struct FolderBaseMetrics: Sendable {
 }
 
 public enum FolderIconRenderer {
-    public static let curatedSymbols: [FolderSymbolPreset] = [
-        // Development & Tools
-        FolderSymbolPreset("hammer.fill", "dev developer build tools 开发 工具 构建"),
-        FolderSymbolPreset("terminal.fill", "code cli shell script 终端 代码 脚本"),
-        FolderSymbolPreset("chevron.left.forwardslash.chevron.right", "code source programming 源码 编程"),
-        FolderSymbolPreset("cpu.fill", "hardware chip system ai 硬件 芯片 系统"),
-        FolderSymbolPreset("gearshape.fill", "settings config system 设置 配置"),
-        FolderSymbolPreset("wrench.and.screwdriver.fill", "utilities fix repair 实用 维护"),
-        FolderSymbolPreset("shippingbox.fill", "package build release bundle 打包 发布"),
-        FolderSymbolPreset("swift", "swift apple xcode ios macos"),
-        // Work & Documents
-        FolderSymbolPreset("doc.text.fill", "documents notes text files 文档 笔记"),
-        FolderSymbolPreset("tray.full.fill", "inbox archive mail 收件箱 归档"),
-        FolderSymbolPreset("archivebox.fill", "archive backup zip 归档 备份"),
-        FolderSymbolPreset("briefcase.fill", "work business project 工作 项目"),
-        FolderSymbolPreset("book.closed.fill", "books reading library 书籍 阅读"),
-        FolderSymbolPreset("graduationcap.fill", "study school learning 学习 课程"),
-        FolderSymbolPreset("calendar", "schedule date plan 日历 计划"),
-        FolderSymbolPreset("checkmark.seal.fill", "done approved verified 完成 审核"),
-        // Creative & Media
-        FolderSymbolPreset("paintbrush.pointed.fill", "design art creative 设计 绘画"),
-        FolderSymbolPreset("photo.fill.on.rectangle.fill", "photos images pictures 照片 图片 素材"),
-        FolderSymbolPreset("camera.fill", "photography raw shoot 摄影 相机"),
-        FolderSymbolPreset("film.fill", "video movies cinema 视频 电影 剪辑"),
-        FolderSymbolPreset("music.note", "audio songs sound 音乐 音频"),
-        FolderSymbolPreset("headphones", "podcast audio music 播客 耳机"),
-        FolderSymbolPreset("sparkles", "ai magic favorite 精选 灵感"),
-        FolderSymbolPreset("wand.and.stars", "effects edit retouch 特效 修图"),
-        // Apps, Games & Lifestyle
-        FolderSymbolPreset("square.grid.2x2.fill", "apps applications 软件 应用"),
-        FolderSymbolPreset("gamecontroller.fill", "games gaming play 游戏 娱乐"),
-        FolderSymbolPreset("cube.fill", "3d model blender assets 模型 立体"),
-        FolderSymbolPreset("globe", "web internet network 网页 网络"),
-        FolderSymbolPreset("cloud.fill", "icloud sync drive 云盘 同步"),
-        FolderSymbolPreset("arrow.down.circle.fill", "downloads transfer 下载 传输"),
-        FolderSymbolPreset("externaldrive.fill", "disk storage drive 硬盘 存储"),
-        FolderSymbolPreset("lock.fill", "private secret vault 隐私 加密"),
-        // Personal & Misc
-        FolderSymbolPreset("star.fill", "favorites starred 收藏 星标"),
-        FolderSymbolPreset("heart.fill", "personal love likes 喜欢 个人"),
-        FolderSymbolPreset("bookmark.fill", "bookmarks reading 书签"),
-        FolderSymbolPreset("tag.fill", "tags labels category 标签 分类"),
-        FolderSymbolPreset("house.fill", "home personal 家庭 个人"),
-        FolderSymbolPreset("airplane", "travel trip flight 旅行 照片"),
-        FolderSymbolPreset("cart.fill", "shopping receipts 购物 账单"),
-        FolderSymbolPreset("creditcard.fill", "finance bills money 财务 账单"),
-    ]
-
     private struct IntrinsicFolderMaterial: Sendable {
         let shadowSourcePixels: [UInt8]
         let diffuse: [Float]
@@ -300,50 +241,6 @@ public enum FolderIconRenderer {
         cachedBase = metrics
         cacheLock.unlock()
         return metrics
-    }
-
-    /// Loads any system SF Symbol cleanly rasterized at 1024px longest edge.
-    @MainActor
-    public static func loadSymbol(_ symbolName: String, weight: NSFont.Weight = .medium) throws -> IconSource {
-        let trimmed = symbolName.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty,
-              let base = NSImage(systemSymbolName: trimmed, accessibilityDescription: nil)
-        else { throw IconError.invalidImage }
-        let config = NSImage.SymbolConfiguration(pointSize: 512, weight: weight)
-            .applying(.init(hierarchicalColor: .black))
-        let symbol = base.withSymbolConfiguration(config) ?? base
-        let natural = symbol.size
-        guard natural.width.isFinite, natural.height.isFinite, natural.width > 0, natural.height > 0 else {
-            throw IconError.invalidImage
-        }
-        let factor = 1024 / max(natural.width, natural.height)
-        let width = max(1, Int((natural.width * factor).rounded()))
-        let height = max(1, Int((natural.height * factor).rounded()))
-        guard let ctx = CGContext(
-            data: nil,
-            width: width,
-            height: height,
-            bitsPerComponent: 8,
-            bytesPerRow: width * 4,
-            space: CGColorSpace(name: CGColorSpace.sRGB)!,
-            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue
-        ) else { throw IconError.renderingFailed }
-        ctx.interpolationQuality = .high
-        NSGraphicsContext.saveGraphicsState()
-        let gc = NSGraphicsContext(cgContext: ctx, flipped: false)
-        gc.imageInterpolation = .high
-        NSGraphicsContext.current = gc
-        symbol.draw(in: NSRect(x: 0, y: 0, width: width, height: height))
-        NSGraphicsContext.restoreGraphicsState()
-        guard let cg = ctx.makeImage() else { throw IconError.renderingFailed }
-        return try IconSource(image: cg)
-    }
-
-    @MainActor
-    public static func isValidSymbol(_ symbolName: String) -> Bool {
-        let trimmed = symbolName.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return false }
-        return NSImage(systemSymbolName: trimmed, accessibilityDescription: nil) != nil
     }
 
     /// Builds geometric measurements & front-pocket clipping mask from the rasterized native folder.

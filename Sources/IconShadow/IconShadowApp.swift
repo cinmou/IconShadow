@@ -181,8 +181,6 @@ private struct SavedPreferences: Codable {
     var preset: IconPreset = IconPreset.defaultForCurrentOS
     var settings: IconSettings = IconSettings()
     var folderSettings: FolderSettings = FolderSettings()
-    var selectedSymbolName: String?
-    var folderUsesSymbol: Bool = false
     var folderUsesEmpty: Bool = false
 
     init() {}
@@ -195,8 +193,6 @@ private struct SavedPreferences: Codable {
         preset = try c.decodeIfPresent(IconPreset.self, forKey: .preset) ?? d.preset
         settings = try c.decodeIfPresent(IconSettings.self, forKey: .settings) ?? d.settings
         folderSettings = try c.decodeIfPresent(FolderSettings.self, forKey: .folderSettings) ?? d.folderSettings
-        selectedSymbolName = try c.decodeIfPresent(String.self, forKey: .selectedSymbolName)
-        folderUsesSymbol = try c.decodeIfPresent(Bool.self, forKey: .folderUsesSymbol) ?? d.folderUsesSymbol
         folderUsesEmpty = try c.decodeIfPresent(Bool.self, forKey: .folderUsesEmpty) ?? d.folderUsesEmpty
     }
 }
@@ -216,9 +212,6 @@ final class EditorModel {
 
     var folderSettings = FolderSettings()
     var folderBase: FolderBaseMetrics?
-    var selectedSymbolName: String?
-    var symbolSource: IconSource?
-    var folderUsesSymbol = false
     var folderUsesEmpty = false
 
     var busy = false
@@ -259,15 +252,6 @@ final class EditorModel {
                 }
             }
             folderUsesEmpty = saved.folderUsesEmpty
-            if saved.folderUsesSymbol,
-               let symbol = saved.selectedSymbolName,
-               FolderIconRenderer.isValidSymbol(symbol),
-               let loaded = try? FolderIconRenderer.loadSymbol(symbol) {
-                selectedSymbolName = symbol
-                symbolSource = loaded
-                folderUsesSymbol = true
-                folderUsesEmpty = false
-            }
         }
         if mode == .folder {
             ensureFolderBase()
@@ -284,8 +268,6 @@ final class EditorModel {
         saved.preset = preset
         saved.settings = settings
         saved.folderSettings = folderSettings
-        saved.selectedSymbolName = selectedSymbolName
-        saved.folderUsesSymbol = folderUsesSymbol
         saved.folderUsesEmpty = folderUsesEmpty
         if let data = try? JSONEncoder().encode(saved) {
             defaults.set(data, forKey: Self.preferencesKey)
@@ -317,9 +299,6 @@ final class EditorModel {
         case .folder:
             source = nil
             filename = ""
-            selectedSymbolName = nil
-            symbolSource = nil
-            folderUsesSymbol = false
             folderUsesEmpty = false
             updateFolderStatus()
             updatePreview()
@@ -329,7 +308,6 @@ final class EditorModel {
 
     var activeFolderArtwork: IconSource? {
         if folderUsesEmpty { return nil }
-        if folderUsesSymbol { return symbolSource }
         return source
     }
 
@@ -350,13 +328,12 @@ final class EditorModel {
 
     var folderEmblemSummary: String {
         if folderUsesEmpty { return String(localized: "None") }
-        if folderUsesSymbol, let selectedSymbolName { return selectedSymbolName }
         if source != nil, !filename.isEmpty { return filename }
         return String(localized: "None")
     }
 
     var canRestoreFileInFolder: Bool {
-        source != nil && (folderUsesSymbol || folderUsesEmpty)
+        source != nil && folderUsesEmpty
     }
 
     func switchMode(_ newMode: EditorMode) {
@@ -416,27 +393,8 @@ final class EditorModel {
         updatePreview()
     }
 
-    func selectSymbol(_ name: String) {
-        do {
-            let loaded = try FolderIconRenderer.loadSymbol(name)
-            selectedSymbolName = name
-            symbolSource = loaded
-            folderUsesSymbol = true
-            folderUsesEmpty = false
-            setFolderStyle(.embossed)
-            if mode != .folder { mode = .folder }
-            ensureFolderBase()
-            updateFolderStatus()
-            savePreferences()
-            updatePreview()
-        } catch {
-            self.error = error.localizedDescription
-        }
-    }
-
     func useDroppedArtworkInFolder() {
         guard source != nil else { return }
-        folderUsesSymbol = false
         folderUsesEmpty = false
         updateFolderStatus()
         savePreferences()
@@ -445,9 +403,6 @@ final class EditorModel {
 
     func clearFolderEmblem() {
         folderUsesEmpty = true
-        folderUsesSymbol = false
-        selectedSymbolName = nil
-        symbolSource = nil
         updateFolderStatus()
         savePreferences()
         updatePreview()
@@ -456,8 +411,6 @@ final class EditorModel {
     private func updateFolderStatus() {
         if folderUsesEmpty {
             status = String(localized: "Empty Folder")
-        } else if folderUsesSymbol, let selectedSymbolName {
-            status = "\(String(localized: "Folder")) · \(selectedSymbolName)"
         } else if let source {
             status = "\(String(localized: "Folder")) · \(filename) (\(source.width) × \(source.height))"
         } else {
@@ -524,7 +477,6 @@ final class EditorModel {
                 guard loadID == id else { return }
                 let baseName = url.deletingPathExtension().lastPathComponent
                 source = loaded; filename = baseName.isEmpty ? "Icon" : baseName
-                folderUsesSymbol = false
                 folderUsesEmpty = false
                 if isApp { setFolderStyle(.appLogo) }
                 loading = false; loadingURL = nil; output = nil
@@ -605,7 +557,6 @@ final class EditorModel {
             return filename.isEmpty ? "Icon" : filename
         case .folder:
             if folderUsesEmpty { return "Folder" }
-            if folderUsesSymbol, let selectedSymbolName { return selectedSymbolName }
             return filename.isEmpty ? "Folder" : filename
         }
     }
@@ -727,7 +678,6 @@ struct ContentView: View {
     @Environment(\.colorScheme) private var systemColorScheme
     @State private var comparison = false
     @State private var targeted = false
-    @State private var showingSymbolPicker = false
     @State private var colorPanelBridge = FolderColorPanelBridge()
 
     private var isDarkCanvas: Bool {
@@ -976,55 +926,50 @@ struct ContentView: View {
             HStack(spacing: 8) {
                 Text("Emblem")
                 Spacer()
-                Menu {
-                    Button {
-                        showingSymbolPicker = true
+                if model.activeFolderArtwork != nil || model.canRestoreFileInFolder {
+                    Menu {
+                        Button {
+                            model.open()
+                        } label: {
+                            Label("Choose File…", systemImage: "folder")
+                        }
+                        if model.canRestoreFileInFolder {
+                            Button {
+                                model.useDroppedArtworkInFolder()
+                            } label: {
+                                Label(String(format: String(localized: "Use Dropped File (%@)"), model.filename), systemImage: "photo")
+                            }
+                        }
+                        if model.activeFolderArtwork != nil {
+                            Divider()
+                            Button {
+                                model.clearFolderEmblem()
+                            } label: {
+                                Label("None", systemImage: "slash.circle")
+                            }
+                        }
                     } label: {
-                        Label("Choose Symbol…", systemImage: "sparkles")
+                        HStack(spacing: 4) {
+                            if model.activeFolderArtwork != nil {
+                                Image(systemName: "app.dashed")
+                                    .font(.system(size: 11, weight: .medium))
+                            }
+                            Text(model.folderEmblemSummary)
+                                .lineLimit(1)
+                                .truncationMode(.middle)
+                        }
+                        .frame(maxWidth: 136, alignment: .trailing)
                     }
+                    .menuStyle(.button)
+                    .controlSize(.small)
+                    .fixedSize(horizontal: true, vertical: false)
+                } else {
                     Button {
                         model.open()
                     } label: {
-                        Label("Choose File…", systemImage: "folder")
+                        Text("Choose File…")
                     }
-                    if model.canRestoreFileInFolder {
-                        Button {
-                            model.useDroppedArtworkInFolder()
-                        } label: {
-                            Label(String(format: String(localized: "Use Dropped File (%@)"), model.filename), systemImage: "photo")
-                        }
-                    }
-                    if model.activeFolderArtwork != nil {
-                        Divider()
-                        Button {
-                            model.clearFolderEmblem()
-                        } label: {
-                            Label("None", systemImage: "slash.circle")
-                        }
-                    }
-                } label: {
-                    HStack(spacing: 4) {
-                        if model.folderUsesSymbol, let sym = model.selectedSymbolName {
-                            Image(systemName: sym)
-                                .font(.system(size: 11, weight: .medium))
-                        } else if model.activeFolderArtwork != nil {
-                            Image(systemName: "app.dashed")
-                                .font(.system(size: 11, weight: .medium))
-                        }
-                        Text(model.folderEmblemSummary)
-                            .lineLimit(1)
-                            .truncationMode(.middle)
-                    }
-                    .frame(maxWidth: 136, alignment: .trailing)
-                }
-                .menuStyle(.button)
-                .controlSize(.small)
-                .fixedSize(horizontal: true, vertical: false)
-                .popover(isPresented: $showingSymbolPicker, arrowEdge: .leading) {
-                    SymbolPickerView(selected: model.selectedSymbolName) { name in
-                        model.selectSymbol(name)
-                        showingSymbolPicker = false
-                    }
+                    .controlSize(.small)
                 }
             }
 
@@ -1317,93 +1262,5 @@ private struct HalfCircleLeft: Shape {
         path.addArc(center: center, radius: radius, startAngle: .degrees(90), endAngle: .degrees(270), clockwise: false)
         path.closeSubpath()
         return path
-    }
-}
-
-private struct SymbolPickerView: View {
-    let selected: String?
-    let onSelect: (String) -> Void
-    @State private var query = ""
-
-    private var trimmedQuery: String {
-        query.trimmingCharacters(in: .whitespacesAndNewlines)
-    }
-
-    private var filtered: [FolderSymbolPreset] {
-        guard !trimmedQuery.isEmpty else { return FolderIconRenderer.curatedSymbols }
-        let q = trimmedQuery.lowercased()
-        return FolderIconRenderer.curatedSymbols.filter {
-            $0.name.lowercased().contains(q) || $0.keywords.lowercased().contains(q)
-        }
-    }
-
-    private var exactCustomSymbol: String? {
-        guard !trimmedQuery.isEmpty,
-              !FolderIconRenderer.curatedSymbols.contains(where: { $0.name == trimmedQuery }),
-              FolderIconRenderer.isValidSymbol(trimmedQuery)
-        else { return nil }
-        return trimmedQuery
-    }
-
-    var body: some View {
-        VStack(spacing: 10) {
-            TextField("Search or enter SF Symbol name…", text: $query)
-                .textFieldStyle(.roundedBorder)
-                .onSubmit {
-                    if let exact = exactCustomSymbol {
-                        onSelect(exact)
-                    } else if let first = filtered.first {
-                        onSelect(first.name)
-                    }
-                }
-
-            if let exact = exactCustomSymbol {
-                Button {
-                    onSelect(exact)
-                } label: {
-                    HStack(spacing: 8) {
-                        Image(systemName: exact)
-                            .font(.system(size: 16, weight: .medium))
-                            .frame(width: 22)
-                        Text(exact).lineLimit(1)
-                        Spacer()
-                        Text("Use Symbol").font(.caption).foregroundStyle(.secondary)
-                    }
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 6)
-                    .background(.quaternary, in: RoundedRectangle(cornerRadius: 6))
-                }
-                .buttonStyle(.plain)
-            }
-
-            ScrollView {
-                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: 5), spacing: 6) {
-                    ForEach(filtered) { item in
-                        Button {
-                            onSelect(item.name)
-                        } label: {
-                            Image(systemName: item.name)
-                                .font(.system(size: 18, weight: .medium))
-                                .frame(maxWidth: .infinity, minHeight: 38)
-                                .background(
-                                    selected == item.name ? Color.accentColor.opacity(0.2) : Color.primary.opacity(0.05),
-                                    in: RoundedRectangle(cornerRadius: 7)
-                                )
-                                .overlay {
-                                    if selected == item.name {
-                                        RoundedRectangle(cornerRadius: 7)
-                                            .strokeBorder(Color.accentColor, lineWidth: 1.5)
-                                    }
-                                }
-                        }
-                        .buttonStyle(.plain)
-                        .help(item.name)
-                    }
-                }
-                .padding(.vertical, 2)
-            }
-        }
-        .padding(12)
-        .frame(width: 300, height: 340)
     }
 }

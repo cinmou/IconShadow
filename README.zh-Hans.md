@@ -8,13 +8,17 @@
 拖入图片或 macOS 应用，调整图标主体尺寸和阴影，再导出可用于 Finder 替换图标的 ICNS。所有图像处理都在本机完成，不会上传素材。
 
 <p align="center">
-  <img src="docs/screenshots/comparison-zh-Hans.png" width="960" alt="原始与处理后图标对比，以及实时图稿和阴影调整面板">
+  <img src="docs/screenshots/comparison-zh-Hans.png" width="960" alt="应用图标模式：原始与处理后图标对比，以及实时图稿和阴影调整面板">
+</p>
+
+<p align="center">
+  <img src="docs/screenshots/folder-zh-Hans.png" width="960" alt="文件夹图标模式：原生 Finder 配色与苹果比例应用徽标定制">
 </p>
 
 ## 功能
 
 - **应用图标模式**：拖入图片或 `.app`，自动裁切透明边距、按主体比例缩放、应用连续圆角遮罩并添加校准过的 macOS 原生高斯阴影。
-- **文件夹图标模式**：拖入图片、`.app` 或选用系统内置 SF Symbols（支持搜索与直接输入符号名），一键生成按苹果官方 `47%` 比例校准的彩色**应用徽标**，或基于 macOS Vision 智能去背的三层**原生浮雕**文件夹图标。
+- **文件夹图标模式**：拖入任意图片或 `.app`，一键生成按苹果官方 `47%` 比例校准的彩色**应用徽标**，或基于 macOS Vision 智能去背的三层**原生浮雕**文件夹图标。
 - **原生零色差配色与内衬纸页**：默认与 7 款 Finder 标签色（红、橙、黄、绿、蓝、紫、灰）直接由系统 `QLThumbnailGenerator` 原厂渲染，支持彩色色轮自定义取色，以及空文件夹 / 有文件（内衬白纸）外观切换。
 - **一键应用与导出**：在文件夹模式下可直接点击**应用到文件夹…**（`⇧⌘A`）写入目标文件夹，也可随时导出 1024 × 1024 PNG 与多分辨率 ICNS。
 - 使用系统解码器导入 PNG、ICNS、JPEG、TIFF、HEIC、GIF、BMP、ICO、WebP 等图片，并支持 SVG、PDF 原生栅格化。
