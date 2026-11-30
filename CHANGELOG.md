@@ -6,7 +6,7 @@
 - Replace manual Embossed thresholding with macOS Vision (`VNGenerateForegroundInstanceMaskRequest`) foreground subject extraction, exposing a smooth Cutout strength slider only for opaque images and `.app` bundles.
 - Calibrate Folder App Logo defaults against native iCloud Drive app folders (`47%` / `480 px`, optical center `y = 561.5`) and automatically avoid double-shadowing icons that already carry an exterior shadow (including Icon Shadow's own App Icon exports).
 - Persist the last selected mode, preview background, settings, and symbol across launches, add a toolbar Remove Image (`⌘⌫`) button, unify the Emblem menu and 3-section HIG inspector, and support double-clicking any slider header to reset it individually.
-- Add `PrivacyInfo.xcprivacy` and `PRIVACY.md` for Mac App Store readiness.
+- Add `PrivacyInfo.xcprivacy` for Mac App Store readiness.
 
 ## 1.2.0 — 2026-11-28
 

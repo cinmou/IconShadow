@@ -361,6 +361,9 @@ final class IconPipelineTests: XCTestCase {
         XCTAssertTrue(calcApp.hasExteriorShadow)
         XCTAssertEqual(FolderSettings.defaults(for: .appLogo).scale, 47)
         XCTAssertEqual(FolderSettings.defaults(for: .embossed).scale, 38)
+        XCTAssertTrue(FolderSettings().hasFiles)
+        XCTAssertTrue(FolderSettings.defaults(for: .appLogo).hasFiles)
+        XCTAssertTrue(FolderSettings.defaults(for: .embossed).hasFiles)
 
         // Verify an icon produced by Icon Shadow's own default App Icon settings is detected as shadowed
         // and adapts cleanly onto a folder at Apple's native ~480 px (47%) scale & ~561.5 optical center.
@@ -437,7 +440,7 @@ final class IconPipelineTests: XCTestCase {
         var customFolderSettings = FolderSettings()
         customFolderSettings.style = .embossed
         customFolderSettings.colorPreset = .purple
-        customFolderSettings.hasFiles = true
+        customFolderSettings.hasFiles = false
         customFolderSettings.embossThreshold = 0.65
         let decodedFolderSettings = try JSONDecoder().decode(FolderSettings.self, from: JSONEncoder().encode(customFolderSettings))
         XCTAssertEqual(decodedFolderSettings, customFolderSettings)

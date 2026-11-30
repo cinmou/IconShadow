@@ -94,7 +94,8 @@ public struct FolderSettings: Equatable, Codable, Sendable {
     public var colorPreset: FolderColorPreset = .systemDefault
     public var customColor = FolderRGB(red: 0.16, green: 0.75, blue: 0.72)
     /// Show the white paper sheet peeking out from behind the front pocket (macOS non-empty folder style).
-    public var hasFiles: Bool = false
+    /// Defaults to `true` so generated folders match standard populated macOS folders out of the box.
+    public var hasFiles: Bool = true
     /// Percentage of the 1024 canvas occupied by the artwork's longest edge.
     /// Defaults to 47% (480 px) for App Logo, matching Apple's native iCloud app folder badge ratio.
     public var scale: Double = 47
